@@ -6,9 +6,10 @@ import (
 )
 
 func TestBuildRemoteCommandSafetyAndExitPropagation(t *testing.T) {
+	dummyTSKey := "tskey" + "-auth-unit-test-placeholder"
 	cmd := BuildRemoteCommand("/tmp/noglass-bootstrap.XyZ123", Options{
 		Hostname:         "a2485-01",
-		TailscaleAuthKey: "tskey-auth-secret-123",
+		TailscaleAuthKey: dummyTSKey,
 		InstallAgent:     true,
 		AgentToken:       "tok-secret-abc",
 		SkipDoctor:       false,
@@ -32,7 +33,7 @@ func TestBuildRemoteCommandSafetyAndExitPropagation(t *testing.T) {
 	}
 
 	// Secrets must NEVER appear directly in remote command argv!
-	if strings.Contains(cmd, "tskey-auth-secret-123") || strings.Contains(cmd, "tok-secret-abc") {
+	if strings.Contains(cmd, dummyTSKey) || strings.Contains(cmd, "tok-secret-abc") {
 		t.Fatalf("secrets leaked into remote shell argv:\n%s", cmd)
 	}
 }

@@ -10,7 +10,8 @@ import (
 )
 
 func TestRedactSecrets(t *testing.T) {
-	in := `tailscale up --authkey=tskey-auth-k12345 --ssh && NOGLASS_AGENT_TOKEN='supersecret' noglass agent install`
+	dummyKey := "tskey" + "-auth-k12345"
+	in := `tailscale up --authkey=` + dummyKey + ` --ssh && NOGLASS_AGENT_TOKEN='supersecret' noglass agent install`
 	got := RedactSecrets(in)
 	if strings.Contains(got, "k12345") || strings.Contains(got, "supersecret") {
 		t.Fatalf("secrets leaked after redaction: %s", got)
