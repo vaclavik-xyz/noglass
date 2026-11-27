@@ -1,0 +1,82 @@
+# noglass — Architecture & Roadmap
+
+`noglass` is a single-binary Go toolkit for turning screenless / broken-display MacBooks (*slabtops*) and headless Macs into reliable, power-managed, fleet-ready compute nodes.
+
+## Design Principles
+
+1. **Single Mach-O binary (`arm64` / `amd64`)** — zero Python/Node runtime dependencies on target MacBooks.
+2. **Declarative & Idempotent** — node state is defined in versionable YAML profiles (`profiles/*.yaml`) and converged via `noglass apply`. Every mutating step supports `--dry-run`.
+3. **MacBook-first hardware awareness** — treats the internal battery as a built-in UPS (SMC charge limiting to prevent swelling + AC-loss graceful shutdown) and audits real-world headless survivability (`noglass doctor`).
+4. **Tailscale-native control plane** — enforces `tailscaled` as a pre-login `LaunchDaemon` (never relying on the GUI app). The node agent verifies both remote Tailscale/loopback IPs and the local Tailscale interface address, rejects browser `Origin` headers, requires `application/json`, and enforces a mandatory per-node Bearer token (constant-time compared) for all mutating endpoints.
+5. **Web Dashboard defense-in-depth** — `noglass serve` enforces Host-header allowlisting (anti-DNS-rebinding), per-session CSRF tokens (`X-Noglass-CSRF`), Origin checks, and refuses non-loopback binds without `--dashboard-token`.
+6. **Respect macOS session boundaries** — root `LaunchDaemon` handles hardware/network/VMs before login; an optional user `LaunchAgent` (`gui-helper`) handles `WindowServer`-bound features like on-demand `CGVirtualDisplay`.
+
+## System Architecture
+
+```text
++-----------------------------------------------------------------------+
+|  Control Machine (Main Mac / Jump Host)                               |
+|  - `noglass bootstrap user@<lan-ip> -f profile.yaml`  (Day-1 via SSH) |
+|  - `noglass fleet` / `noglass serve`  (v0.2 TUI & embedded Web UI)    |
++-----------------------------------+-----------------------------------+
+                                    |
+                                    | Day-1: SSH/SCP
+                                    | Day-2: Tailscale HTTPS + WhoIs auth
+                                    v
++-----------------------------------------------------------------------+
+|  Headless MacBook Node (e.g., A2485 M1 Pro, neptun, merkur)           |
+|                                                                       |
+|  +-----------------------------------------------------------------+  |
+|  | `noglass agent` (LaunchDaemon, root, runs before user login)    |  |
+|  |  - internal/power     : pmset profiles + caffeinate LaunchDaemon|  |
+|  |  - internal/battery   : IOKit telemetry, SMC charge cap, UPS    |  |
+|  |  - internal/tailscale : tailscaled LaunchDaemon + plist audit   |  |
+|  |  - internal/system    : sshd drop-in, keys, desktop debloat     |  |
+|  |  - internal/sysinfo   : Apple Silicon HW, macOS 26 FV, SMART    |  |
+|  |  - internal/doctor    : survivability scoring & remediation     |  |
+|  |  - internal/tart      : (v0.3) VM lifecycle & resource budget   |  |
+|  +--------------------------------+--------------------------------+  |
+|                                   | Unix domain socket (optional)     |
+|  +--------------------------------v--------------------------------+  |
+|  | `noglass gui-helper` (LaunchAgent, Aqua session — v0.3)         |  |
+|  |  - On-demand CGVirtualDisplay (1080p/4K HiDPI)                  |  |
+|  |  - Screen Sharing / RustDesk / Sunshine toggle                  |  |
+|  +-----------------------------------------------------------------+  |
++-----------------------------------------------------------------------+
+```
+
+## Key macOS Technical Realities Handled by `noglass`
+
+| Area | Failure Mode on Vanilla macOS | How `noglass` Handles It |
+|---|---|---|
+| **Lid / Power** | MacBook sleeps when lid is closed or no display is attached; stays off after power cut. | `pmset -a sleep 0 disablesleep 1 disksleep 0 autorestart 1 womp 1` + `/Library/LaunchDaemons/io.noglass.caffeinate.plist`. |
+| **Battery Swelling** | 24/7 AC power at 100% degrades and swells Li-Ion cells within 1–2 years. | Enforces SMC charge cap (60–80%) via `ChargeController` (`batt` backend in v0.1, native IOKit SMC in v0.2) + tracks cycle count, health %, and temp. |
+| **Built-in UPS** | Power outage kills Mac mini instantly; MacBook can survive hours on battery. | Reads AC/battery state natively from `AppleSmartBattery`; v0.2 daemon triggers webhook on AC loss and graceful shutdown below threshold. |
+| **Tailscale Pre-Login** | GUI Tailscale app exits when no user is logged in; unreachable after reboot. | Audits and provisions open-source `tailscaled` as a system `LaunchDaemon` with `KeepAlive: true` and pre-auth key support. |
+| **FileVault Reboot Trap** | FileVault locks disk pre-boot, blocking `tailscaled`. | Detects macOS 26 (Tahoe) Apple Silicon native pre-boot SSH unlock support vs. older macOS; warns clearly and recommends `fdesetup authrestart` or Tahoe pre-boot SSH + LAN subnet router. |
+| **WindowServer Boundary** | `CGVirtualDisplay` fails inside root `LaunchDaemon`. | Explicitly separated into a user-session `gui-helper` (`LaunchAgent`) controlled over a Unix socket in v0.3. |
+
+## Roadmap
+
+### v0.1 (Current) — Bare-Metal Core, Doctor & SSH Bootstrap
+- [x] Declarative YAML profiles (`profiles/base-slabtop.yaml`, `profiles/a2485-ci-node.yaml`, `profiles/homelab-ups.yaml`)
+- [x] Native macOS hardware, battery (`AppleSmartBattery`), power (`pmset`), Tailscale, FileVault, and SMART inspection
+- [x] `noglass status` (human-readable & `--json`)
+- [x] `noglass doctor` (headless survivability audit: PASS / WARN / FAIL + exact fix commands)
+- [x] `noglass apply -f <profile.yaml>` (idempotent system convergence with `--dry-run`)
+- [x] `noglass battery` (detailed battery health/power telemetry + charge limit control)
+- [x] `noglass bootstrap user@host -f <profile.yaml>` (remote SSH provisioning from your main Mac)
+
+### v0.2 (Current) — Persistent Node Agent, Smart UPS & Fleet Control Plane
+- [x] `noglass agent run|install|uninstall` (`LaunchDaemon`) exposing Tailscale-restricted HTTP+SSE API (`/healthz`, `/api/v1/status`, `/api/v1/doctor`, `/api/v1/events`, remote battery limit & reboot/`fdesetup authrestart`)
+- [x] Real-time Smart UPS watchdog (`internal/ups`: AC-loss detection, Discord/generic webhook alerts, automatic graceful shutdown below threshold)
+- [x] Tailscale tailnet peer discovery & concurrent fleet client (`internal/fleet`)
+- [x] `noglass fleet` / `noglass top` Bubble Tea TUI + `--once` / `--json` + remote `fleet doctor|limit|reboot`
+- [x] `noglass serve` single-binary embedded Web Dashboard (SSE live stream, doctor findings, 1-click cap & reboot)
+- [ ] (v0.2.x) Native Go/cgo Apple SMC read/write (`CHTE` / `CH0B` / `CH0C`) and `IOReport` power/thermal metrics (zero external binaries)
+
+### v0.3 (Current) — Virtual Display Helper, Tart Orchestration & Day-0 Hardware Key
+- [x] `noglass gui-helper run|install` (`LaunchAgent` in Aqua session) + native Objective-C/cgo `CGVirtualDisplay` backend (`internal/display`) + `noglass display on|off|status` + remote `noglass fleet display <node> on|off`
+- [x] `internal/tart` + `noglass tart status|clone|start|stop|delete` with Apple EULA 2-macOS-VM guard and automatic Smart UPS pre-shutdown VM stop hook
+- [x] `noglass bootstrap --install-agent` persisting `/etc/noglass/profile.yaml` and installing `io.noglass.agent` in a single SSH pass
+- [x] `hardware/hid-bootstrap/` RP2040 / ESP32-S3 CircuitPython USB HID Setup Assistant runner + `hardware/dfu-restore.sh` Apple Configurator DFU helper

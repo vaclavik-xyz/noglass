@@ -1,0 +1,50 @@
+name: a2485-ci-node
+description: 16-inch M1 Pro/Max (A2485) tuned for Tart VMs, CI runners, or bare-metal rental
+
+power:
+  sleep: false
+  disk_sleep: false
+  display_sleep: false
+  disable_lid_sleep: true
+  autorestart_on_power_loss: true
+  wake_on_lan: true
+  tcp_keepalive: true
+  caffeinate_daemon: true
+
+battery:
+  charge_limit: 65
+  ups_mode:
+    enabled: true
+    warn_at_percent: 35
+    shutdown_at_percent: 20
+
+network:
+  tailscale:
+    enabled: true
+    mode: system-daemon
+    ssh: true
+    accept_dns: true
+    tags:
+      - tag:noglass
+      - tag:ci-node
+
+system:
+  ssh:
+    enable_remote_login: true
+    # Set password_auth: false after adding authorized_keys or authorized_keys_from: github:<user>
+    password_auth: true
+    client_alive_seconds: 45
+  debloat:
+    disable_spotlight: true
+    disable_time_machine: true
+    disable_screen_saver: true
+    disable_siri: true
+    auto_os_updates: off
+    accept_xcode_clt_license: true
+  filevault_policy: tahoe-preboot-ssh
+
+workloads:
+  tart:
+    enabled: true
+    max_macos_vms: 2
+    cache_dir: /Users/Shared/tart-cache

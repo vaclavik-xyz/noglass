@@ -1,0 +1,45 @@
+name: base-slabtop
+description: Balanced 24/7 headless MacBook baseline (homelab / SSH / Tailscale)
+
+power:
+  sleep: false
+  disk_sleep: false
+  display_sleep: false
+  disable_lid_sleep: true
+  autorestart_on_power_loss: true
+  wake_on_lan: true
+  tcp_keepalive: true
+  caffeinate_daemon: true
+
+battery:
+  charge_limit: 70
+  ups_mode:
+    enabled: true
+    warn_at_percent: 30
+    shutdown_at_percent: 15
+
+network:
+  tailscale:
+    enabled: true
+    mode: system-daemon
+    ssh: true
+    accept_dns: true
+    tags:
+      - tag:noglass
+
+system:
+  ssh:
+    enable_remote_login: true
+    # Keep password_auth: true until you set authorized_keys or authorized_keys_from below.
+    # noglass refuses to disable password auth unless a valid SSH public key is present.
+    password_auth: true
+    client_alive_seconds: 60
+    # authorized_keys_from: github:your-handle
+  debloat:
+    disable_spotlight: true
+    disable_time_machine: true
+    disable_screen_saver: true
+    disable_siri: true
+    auto_os_updates: download-only
+    accept_xcode_clt_license: false
+  filevault_policy: warn

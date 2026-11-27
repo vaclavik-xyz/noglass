@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="noglass-csrf" content="__NOGLASS_CSRF_TOKEN__" />
+<title>noglass — Headless Mac Fleet</title>
+<style>
+  :root {
+    --bg: #0b0e14;
+    --surface: #121722;
+    --surface-2: #182030;
+    --border: #253047;
+    --text: #e6edf7;
+    --muted: #8b9bb4;
+    --accent: #4fd1c5;
+    --pass: #34d399;
+    --warn: #fbbf24;
+    --fail: #f87171;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 24px; background: var(--bg); color: var(--text);
+    font-family: var(--sans); line-height: 1.45;
+  }
+  .wrap { max-width: 1240px; margin: 0 auto; }
+  header {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 12px; margin-bottom: 20px; border-bottom: 1px solid var(--border); padding-bottom: 16px;
+  }
+  .brand { display: flex; align-items: baseline; gap: 10px; }
+  .brand h1 { margin: 0; font-family: var(--mono); font-size: 22px; letter-spacing: -0.02em; }
+  .brand span { color: var(--muted); font-size: 13px; font-family: var(--mono); }
+  .controls { display: flex; align-items: center; gap: 10px; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px;
+    border-radius: 999px; font-size: 12px; font-family: var(--mono);
+    background: var(--surface-2); border: 1px solid var(--border); color: var(--muted);
+  }
+  .pill.live { color: var(--pass); border-color: rgba(52, 211, 153, 0.35); }
+  .pill.warn { color: var(--warn); border-color: rgba(251, 191, 36, 0.35); }
+  .pill.fail { color: var(--fail); border-color: rgba(248, 113, 113, 0.35); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; display: inline-block; }
+  button {
+    background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 7px; padding: 7px 12px; font-size: 12px; font-family: var(--mono);
+    cursor: pointer; transition: border-color .15s, background .15s;
+  }
+  button:hover { border-color: var(--accent); background: #1d283b; }
+  button.danger:hover { border-color: var(--fail); color: var(--fail); }
+
+  .kpis {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 12px; margin-bottom: 20px;
+  }
+  .kpi {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+    padding: 14px 16px;
+  }
+  .kpi .label { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .kpi .val { font-size: 26px; font-family: var(--mono); font-weight: 600; margin-top: 4px; }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(370px, 1fr)); gap: 14px; }
+  .card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+    padding: 16px; display: flex; flex-direction: column; gap: 12px;
+  }
+  .card.offline { opacity: 0.62; }
+  .card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+  .node-name { font-family: var(--mono); font-size: 16px; font-weight: 600; }
+  .node-sub { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .kv { display: grid; grid-template-columns: 92px 1fr; gap: 5px 10px; font-size: 12.5px; font-family: var(--mono); }
+  .kv .k { color: var(--muted); }
+  .bar-wrap { background: var(--surface-2); height: 7px; border-radius: 99px; overflow: hidden; margin-top: 4px; }
+  .bar { height: 100%; background: var(--accent); border-radius: 99px; }
+  .bar.warn { background: var(--warn); }
+  .bar.fail { background: var(--fail); }
+
+  .checks {
+    border-top: 1px solid var(--border); padding-top: 10px;
+    display: flex; flex-direction: column; gap: 6px; font-size: 12px; font-family: var(--mono);
+  }
+  .chk { display: flex; gap: 8px; align-items: flex-start; }
+  .chk .tag { font-weight: 600; min-width: 44px; }
+  .chk.PASS .tag { color: var(--pass); }
+  .chk.WARN .tag { color: var(--warn); }
+  .chk.FAIL .tag { color: var(--fail); }
+  .fix { color: var(--muted); font-size: 11px; margin-left: 52px; }
+
+  .actions {
+    border-top: 1px solid var(--border); padding-top: 10px;
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  }
+  .toast {
+    position: fixed; bottom: 20px; right: 20px; background: var(--surface-2);
+    border: 1px solid var(--accent); color: var(--text); padding: 10px 14px;
+    border-radius: 8px; font-family: var(--mono); font-size: 12px; display: none;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <h1>noglass</h1>
+      <span id="meta">connecting to tailnet…</span>
+    </div>
+    <div class="controls">
+      <span id="stream-pill" class="pill"><span class="dot"></span>connecting</span>
+      <button id="refresh-btn">Refresh</button>
+    </div>
+  </header>
+
+  <section class="kpis" id="kpis"></section>
+  <section class="grid" id="grid"></section>
+</div>
+<div id="toast" class="toast"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const CSRF = document.querySelector('meta[name="noglass-csrf"]')?.content || '';
+
+function toast(msg) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.style.display = 'block';
+  clearTimeout(window._t);
+  window._t = setTimeout(() => el.style.display = 'none', 3500);
+}
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+}
+
+function apiHeaders() {
+  return {'Content-Type': 'application/json', 'X-Noglass-CSRF': CSRF};
+}
+
+function render(payload) {
+  const f = payload.fleet;
+  const s = f.summary;
+  $('meta').textContent = `${payload.version || 'v0.3'} • updated ${new Date(f.timestamp).toLocaleTimeString()}`;
+
+  $('kpis').innerHTML = `
+    <div class="kpi"><div class="label">Discovered Nodes</div><div class="val">${s.total}</div></div>
+    <div class="kpi"><div class="label">Tailscale Online</div><div class="val" style="color:var(--pass)">${s.online}</div></div>
+    <div class="kpi"><div class="label">Agent Connected</div><div class="val" style="color:var(--accent)">${s.agent_ready}</div></div>
+    <div class="kpi"><div class="label">On Battery (UPS)</div><div class="val" style="color:${s.on_battery ? 'var(--warn)' : 'var(--text)'}">${s.on_battery}</div></div>
+    <div class="kpi"><div class="label">Doctor Failures</div><div class="val" style="color:${s.failing_checks ? 'var(--fail)' : 'var(--pass)'}">${s.failing_checks}</div></div>
+  `;
+
+  if (!f.nodes || f.nodes.length === 0) {
+    $('grid').innerHTML = `<div class="card"><div class="node-name">No macOS peers found</div><div class="node-sub">Verify Tailscale is running or start with --all-os.</div></div>`;
+    return;
+  }
+
+  $('grid').innerHTML = f.nodes.map(renderCard).join('');
+}
+
+function renderCard(n) {
+  const p = n.peer;
+  const st = n.snapshot;
+  const doc = n.doctor;
+
+  let badge = `<span class="pill">offline</span>`;
+  if (n.agent_reachable) {
+    badge = `<span class="pill live"><span class="dot"></span>agent ${n.latency_ms}ms</span>`;
+  } else if (p.online) {
+    badge = `<span class="pill warn"><span class="dot"></span>tailscale only</span>`;
+  }
+
+  let body = `
+    <div class="kv">
+      <div class="k">Tailscale</div><div>${esc(p.ipv4 || '—')} ${p.self ? '(this host)' : ''}</div>
+      <div class="k">OS</div><div>${esc(p.os)} ${p.relay ? '• relay ' + esc(p.relay) : ''}</div>
+      <div class="k">Agent</div><div>${esc(n.agent_error || 'not installed — run `noglass bootstrap`')}</div>
+    </div>
+  `;
+
+  let checksHTML = '';
+  const sshTarget = esc(p.dns_name || p.ipv4);
+  let actionsHTML = `<button data-action="copy-ssh" data-target="${sshTarget}">Copy SSH</button>`;
+
+  if (n.agent_reachable && st) {
+    const h = st.host;
+    const b = st.battery;
+    const pw = st.power;
+    const battText = b.present
+      ? `${b.percent}% (${b.power_source || 'unknown'}) • health ${b.health_percent || '?'}% (${b.cycle_count} cyc) • limit ${b.charge_limit_pct ? b.charge_limit_pct + '%' : 'NONE'}`
+      : 'Desktop Mac (no internal battery)';
+    const barCls = b.present && (b.power_source === 'Battery Power' ? (b.percent <= 20 ? 'fail' : 'warn') : (!b.charge_limit_pct ? 'warn' : ''));
+    const battBar = b.present ? `<div class="bar-wrap"><div class="bar ${barCls}" style="width:${Math.min(100, b.percent)}%"></div></div>` : '';
+    const dispText = st.display?.helper_running
+      ? (st.display.active ? `ACTIVE (${st.display.active.spec.width}x${st.display.active.spec.height})` : 'standby (gui-helper ready)')
+      : 'gui-helper not running';
+    const tartText = st.tart?.installed
+      ? `${st.tart.running_vms}/${st.tart.total_vms} running (${st.tart.running_macos_vms}/${st.tart.max_macos_vms} macOS)`
+      : 'not installed';
+
+    body = `
+      <div class="kv">
+        <div class="k">Hardware</div><div>${esc(h.model)} • ${esc(h.cpu)} (${Math.round(h.memory_gb)} GB)</div>
+        <div class="k">macOS</div><div>${esc(h.macos_version)} [${esc(h.arch)}]${h.tahoe_preboot_ssh_supported ? ' • Tahoe SSH' : ''}</div>
+        <div class="k">Uptime</div><div>${esc(h.uptime || '—')} (load ${esc(h.load_avg || '—')})</div>
+        <div class="k">Power</div><div>sleep=${pw.ac?.sleep ?? '?'} autorestart=${pw.ac?.autorestart ?? '?'} caff=${pw.caffeinate_daemon_running}</div>
+        <div class="k">Battery</div><div>${esc(battText)}${battBar}</div>
+        <div class="k">UPS Mode</div><div>${esc(st.ups?.mode || 'disabled')}</div>
+        <div class="k">VDisplay</div><div>${esc(dispText)}</div>
+        <div class="k">Tart VMs</div><div>${esc(tartText)}</div>
+        <div class="k">Storage</div><div>free ${esc(h.disk?.root_free_gb || '?')} • SMART ${esc(h.disk?.smart_status || '?')}${h.disk?.percentage_used != null ? ` (${h.disk.percentage_used}% wear)` : ''}</div>
+      </div>
+    `;
+
+    if (doc && doc.checks) {
+      const important = doc.checks.filter(c => c.status !== 'PASS');
+      const header = `<div style="display:flex;justify-content:space-between;color:var(--muted)"><span>Doctor Audit</span><span>${doc.passed} PASS / ${doc.warned} WARN / ${doc.failed} FAIL</span></div>`;
+      checksHTML = `<div class="checks">${header}${important.map(c => `
+        <div class="chk ${esc(c.status)}"><span class="tag">[${esc(c.status)}]</span><span>${esc(c.summary)}</span></div>
+        ${c.fix ? `<div class="fix">fix: ${esc(c.fix)}</div>` : ''}
+      `).join('')}</div>`;
+    }
+
+    const hostKey = esc(p.ipv4);
+    const dispBtn = st.display?.helper_running
+      ? (st.display.active
+          ? `<button data-action="display-off" data-host="${hostKey}">Display Off</button>`
+          : `<button data-action="display-on" data-host="${hostKey}">Display 1080p</button>`)
+      : '';
+    actionsHTML = `
+      <button data-action="copy-ssh" data-target="${sshTarget}">Copy SSH</button>
+      ${b.present ? `<button data-action="cap-70" data-host="${hostKey}">Cap 70%</button>` : ''}
+      ${dispBtn}
+      <button class="danger" data-action="reboot" data-host="${hostKey}">Reboot</button>
+    `;
+  }
+
+  return `
+    <article class="card ${p.online ? '' : 'offline'}">
+      <div class="card-head">
+        <div>
+          <div class="node-name">${esc(p.hostname)}</div>
+          <div class="node-sub">${esc(p.dns_name || p.ipv4)}</div>
+        </div>
+        ${badge}
+      </div>
+      ${body}
+      ${checksHTML}
+      <div class="actions">${actionsHTML}</div>
+    </article>
+  `;
+}
+
+// Delegated event listener avoids inline onclick JS injection risks.
+$('grid').addEventListener('click', async (ev) => {
+  const btn = ev.target.closest('button[data-action]');
+  if (!btn) return;
+  const action = btn.dataset.action;
+  const host = btn.dataset.host;
+  if (action === 'copy-ssh') {
+    navigator.clipboard?.writeText('ssh ' + btn.dataset.target);
+    toast('Copied: ssh ' + btn.dataset.target);
+    return;
+  }
+  if (action === 'cap-70') {
+    const res = await fetch(`/api/nodes/${encodeURIComponent(host)}/battery-limit`, {
+      method: 'POST', headers: apiHeaders(), body: JSON.stringify({limit: 70})
+    });
+    const data = await res.json();
+    toast(res.ok ? (data.message || 'Limit set to 70%') : `Error: ${data.error}`);
+    fetchFleet(true);
+    return;
+  }
+  if (action === 'display-on' || action === 'display-off') {
+    const mode = action === 'display-on' ? 'on' : 'off';
+    const res = await fetch(`/api/nodes/${encodeURIComponent(host)}/display`, {
+      method: 'POST', headers: apiHeaders(),
+      body: JSON.stringify({action: mode, width: 1920, height: 1080, hidpi: true, screen_sharing: mode === 'on'})
+    });
+    const data = await res.json();
+    toast(res.ok ? `Virtual display ${mode}` : `Error: ${data.error}`);
+    fetchFleet(true);
+    return;
+  }
+  if (action === 'reboot') {
+    if (!confirm(`Trigger reboot on ${host}?`)) return;
+    const res = await fetch(`/api/nodes/${encodeURIComponent(host)}/reboot`, {
+      method: 'POST', headers: apiHeaders(), body: JSON.stringify({auth_restart: false})
+    });
+    const data = await res.json();
+    toast(res.ok ? `Reboot accepted (${data.mode})` : `Error: ${data.error}`);
+  }
+});
+
+$('refresh-btn').addEventListener('click', () => fetchFleet(true));
+
+async function fetchFleet(force) {
+  const res = await fetch(force ? '/api/fleet?refresh=1' : '/api/fleet');
+  if (res.ok) render(await res.json());
+}
+
+function connectSSE() {
+  const es = new EventSource('/api/fleet/stream');
+  es.addEventListener('fleet', (ev) => {
+    $('stream-pill').className = 'pill live';
+    $('stream-pill').innerHTML = '<span class="dot"></span>live stream';
+    render(JSON.parse(ev.data));
+  });
+  es.onerror = () => {
+    $('stream-pill').className = 'pill warn';
+    $('stream-pill').innerHTML = '<span class="dot"></span>reconnecting';
+  };
+}
+
+connectSSE();
+</script>
+</body>
+</html>
