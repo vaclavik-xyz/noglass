@@ -38,6 +38,7 @@
     display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px;
     border-radius: 999px; font-size: 12px; font-family: var(--mono);
     background: var(--surface-2); border: 1px solid var(--border); color: var(--muted);
+    white-space: nowrap; flex-shrink: 0;
   }
   .pill.live { color: var(--pass); border-color: rgba(52, 211, 153, 0.35); }
   .pill.warn { color: var(--warn); border-color: rgba(251, 191, 36, 0.35); }
@@ -62,15 +63,16 @@
   .kpi .label { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
   .kpi .val { font-size: 26px; font-family: var(--mono); font-weight: 600; margin-top: 4px; }
 
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(370px, 1fr)); gap: 14px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(370px, 1fr)); gap: 14px; align-items: start; }
   .card {
     background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
     padding: 16px; display: flex; flex-direction: column; gap: 12px;
   }
   .card.offline { opacity: 0.62; }
   .card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+  .card-head > div { min-width: 0; }
   .node-name { font-family: var(--mono); font-size: 16px; font-weight: 600; }
-  .node-sub { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .node-sub { font-family: var(--mono); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
   .kv { display: grid; grid-template-columns: 92px 1fr; gap: 5px 10px; font-size: 12.5px; font-family: var(--mono); }
   .kv .k { color: var(--muted); }
   .bar-wrap { background: var(--surface-2); height: 7px; border-radius: 99px; overflow: hidden; margin-top: 4px; }
