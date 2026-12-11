@@ -100,8 +100,17 @@ func Evaluate(s Snapshot) Report {
 		})
 	}
 
-	// 2. Power: autorestart after power failure
-	if v, ok := s.Power.AC["autorestart"]; ok && v == 1 {
+	// 2. Power: autorestart after power failure. MacBooks do not expose the
+	// autorestart setting at all (absent from `pmset -g`/`pmset -g cap`): the
+	// battery bridges a power cut, so the node never loses power abruptly.
+	if _, ok := s.Power.AC["autorestart"]; !ok && s.Battery.Present {
+		add(Check{
+			ID:       "power.autorestart",
+			Category: "Power",
+			Status:   Pass,
+			Summary:  "Auto-restart not supported on MacBooks; the battery bridges power outages",
+		})
+	} else if v, ok := s.Power.AC["autorestart"]; ok && v == 1 {
 		add(Check{
 			ID:       "power.autorestart",
 			Category: "Power",

@@ -99,3 +99,23 @@ func TestEvaluateBrokenVanillaMacBook(t *testing.T) {
 		t.Fatalf("expected at least 6 FAIL checks on vanilla MacBook, got %d: %+v", rep.Failed, rep.Checks)
 	}
 }
+
+func TestAutorestartUnsupportedOnMacBookPasses(t *testing.T) {
+	rep := Evaluate(Snapshot{
+		Power:   power.State{AC: map[string]int{"sleep": 0}},
+		Battery: battery.Info{Present: true, Percent: 70, HealthPercent: 100},
+	})
+	for _, c := range rep.Checks {
+		if c.ID == "power.autorestart" && c.Status != Pass {
+			t.Fatalf("MacBook without autorestart setting should pass, got %+v", c)
+		}
+	}
+
+	// A desktop Mac that lacks the key is still a failure.
+	rep = Evaluate(Snapshot{Power: power.State{AC: map[string]int{"sleep": 0}}})
+	for _, c := range rep.Checks {
+		if c.ID == "power.autorestart" && c.Status != Fail {
+			t.Fatalf("desktop without autorestart should fail, got %+v", c)
+		}
+	}
+}

@@ -3,14 +3,15 @@ package cli
 import (
 	"fmt"
 	"os"
+	"strings"
 
+	"github.com/spf13/cobra"
 	"github.com/vaclavik-xyz/noglass/internal/battery"
 	"github.com/vaclavik-xyz/noglass/internal/config"
 	"github.com/vaclavik-xyz/noglass/internal/execx"
 	"github.com/vaclavik-xyz/noglass/internal/power"
 	"github.com/vaclavik-xyz/noglass/internal/system"
 	"github.com/vaclavik-xyz/noglass/internal/tailscale"
-	"github.com/spf13/cobra"
 )
 
 func newApplyCmd() *cobra.Command {
@@ -106,11 +107,15 @@ func newApplyCmd() *cobra.Command {
 				allChanges = append(allChanges, msg)
 			}
 
-			if ch, err := system.ApplyDebloat(ctx, r, prof.System.Debloat); err != nil {
-				warnings = append(warnings, "debloat: "+err.Error())
-			} else {
-				allChanges = append(allChanges, ch...)
+			ch, err := system.ApplyDebloat(ctx, r, prof.System.Debloat)
+			if err != nil {
+				// ApplyDebloat runs every step and joins failures; report each
+				// on its own line next to the steps that did succeed.
+				for _, line := range strings.Split(err.Error(), "\n") {
+					warnings = append(warnings, "debloat: "+line)
+				}
 			}
+			allChanges = append(allChanges, ch...)
 
 			fmt.Println("\nSummary:")
 			for _, c := range allChanges {
