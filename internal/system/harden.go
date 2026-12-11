@@ -2,6 +2,7 @@ package system
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -297,47 +298,72 @@ func ApplyDebloat(ctx context.Context, r execx.Runner, cfg config.DebloatConfig)
 	var changes []string
 	sudoUser := os.Getenv("SUDO_USER")
 
-	runUserDefaults := func(desc string, args ...string) {
+	runUserDefaults := func(desc string, args ...string) error {
 		if r.IsRoot() && sudoUser != "" && sudoUser != "root" {
 			full := append([]string{"-u", sudoUser, "defaults"}, args...)
-			_, _ = r.Mutate(ctx, desc+" (user "+sudoUser+")", "sudo", full...)
+			_, err := r.Mutate(ctx, desc+" (user "+sudoUser+")", "sudo", full...)
+			return err
+		}
+		_, err := r.Mutate(ctx, desc, "defaults", args...)
+		return err
+	}
+
+	// Every step is independent, so one failing command (mdutil choking on the
+	// sealed Data volume, tmutil hanging on a wedged sandboxd) must not skip
+	// the rest. Failures are collected and returned together; changes only
+	// lists steps that actually succeeded.
+	var errs []error
+	step := func(name, change string, err error) {
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", name, err))
 			return
 		}
-		_, _ = r.Mutate(ctx, desc, "defaults", args...)
+		changes = append(changes, change)
 	}
 
 	if cfg.DisableSpotlight {
-		if _, err := r.Mutate(ctx, "disable Spotlight indexing", "mdutil", "-a", "-i", "off"); err != nil {
-			return changes, fmt.Errorf("disable spotlight: %w", err)
+		_, err := r.Mutate(ctx, "disable Spotlight indexing", "mdutil", "-a", "-i", "off")
+		if err != nil && spotlightRootDisabled(ctx, r) {
+			// On modern macOS `mdutil -a` exits 1 because /System/Volumes/Data
+			// reports "invalid operation", even though indexing on / (which
+			// firmlinks the Data volume) was turned off. Trust the real state.
+			err = nil
 		}
-		changes = append(changes, "disabled Spotlight indexing")
+		step("disable spotlight", "disabled Spotlight indexing", err)
 	}
 	if cfg.DisableTimeMachine {
-		if _, err := r.Mutate(ctx, "disable Time Machine auto-backups", "tmutil", "disable"); err != nil {
-			return changes, fmt.Errorf("disable time machine: %w", err)
-		}
-		changes = append(changes, "disabled Time Machine")
+		_, err := r.Mutate(ctx, "disable Time Machine auto-backups", "tmutil", "disable")
+		step("disable time machine", "disabled Time Machine", err)
 	}
 	if cfg.DisableScreenSaver {
-		runUserDefaults("disable screen saver idle time", "-currentHost", "write", "com.apple.screensaver", "idleTime", "-int", "0")
-		changes = append(changes, "disabled screen saver")
+		step("disable screen saver", "disabled screen saver",
+			runUserDefaults("disable screen saver idle time", "-currentHost", "write", "com.apple.screensaver", "idleTime", "-int", "0"))
 	}
 	if cfg.DisableSiri {
-		runUserDefaults("disable Siri", "write", "com.apple.assistant.support", "Assistant Enabled", "-bool", "false")
-		changes = append(changes, "disabled Siri")
+		step("disable siri", "disabled Siri",
+			runUserDefaults("disable Siri", "write", "com.apple.assistant.support", "Assistant Enabled", "-bool", "false"))
 	}
 	switch cfg.AutoOSUpdates {
 	case "download-only":
-		_, _ = r.Mutate(ctx, "disable auto-install of macOS updates", "defaults", "write", "/Library/Preferences/com.apple.SoftwareUpdate", "AutomaticallyInstallMacOSUpdates", "-bool", "false")
-		changes = append(changes, "set OS updates to download-only (no surprise reboots)")
+		_, err := r.Mutate(ctx, "disable auto-install of macOS updates", "defaults", "write", "/Library/Preferences/com.apple.SoftwareUpdate", "AutomaticallyInstallMacOSUpdates", "-bool", "false")
+		step("os updates", "set OS updates to download-only (no surprise reboots)", err)
 	case "off":
-		_, _ = r.Mutate(ctx, "disable softwareupdate schedule", "softwareupdate", "--schedule", "off")
-		changes = append(changes, "disabled automatic softwareupdate schedule")
+		_, err := r.Mutate(ctx, "disable softwareupdate schedule", "softwareupdate", "--schedule", "off")
+		step("os updates", "disabled automatic softwareupdate schedule", err)
 	}
 	if cfg.AcceptXcodeCLTLicense {
-		_, _ = r.Mutate(ctx, "accept Xcode CLT license", "xcodebuild", "-license", "accept")
-		changes = append(changes, "accepted Xcode license")
+		_, err := r.Mutate(ctx, "accept Xcode CLT license", "xcodebuild", "-license", "accept")
+		step("xcode license", "accepted Xcode license", err)
 	}
 
-	return changes, nil
+	return changes, errors.Join(errs...)
+}
+
+// spotlightRootDisabled reports whether `mdutil -s /` says indexing is off.
+func spotlightRootDisabled(ctx context.Context, r execx.Runner) bool {
+	res, err := r.Run(ctx, "mdutil", "-s", "/")
+	if err != nil {
+		return false
+	}
+	return strings.Contains(res.Stdout+res.Stderr, "Indexing disabled")
 }
