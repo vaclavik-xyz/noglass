@@ -179,6 +179,17 @@ func Apply(ctx context.Context, r execx.Runner, cfg config.TailscaleConfig) ([]s
 		}
 	}
 
+	// Keep the daemon copy in step with `brew upgrade` (see DaemonTailscaled).
+	if _, err := r.Stat(BrewTailscaled); err == nil || installedBrewFormula || r.DryRun() {
+		installed, err := ensureRefreshDaemon(ctx, r)
+		if err != nil {
+			return changes, err
+		}
+		if installed {
+			changes = append(changes, "installed nightly tailscaled refresh ("+RefreshPlistPath+")")
+		}
+	}
+
 	// Always talk to the CLI binary paired with tailscaled, never the GUI app bundle.
 	tsBin := "/opt/homebrew/bin/tailscale"
 	if !installedBrewFormula {
