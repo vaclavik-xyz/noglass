@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -18,8 +19,10 @@ var (
 	passStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("42")).Bold(true)
 	warnStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("214")).Bold(true)
 	failStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("196")).Bold(true)
-	selStyle   = lipgloss.NewStyle().Background(lipgloss.Color("236")).Foreground(lipgloss.Color("255")).Bold(true)
+	selStyle   = lipgloss.NewStyle().Background(lipgloss.Color("236"))
+	labelStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("244")).Width(9)
 	boxStyle   = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("238")).Padding(0, 1)
+	keyStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("86")).Bold(true)
 )
 
 type pollMsg struct {
@@ -29,27 +32,36 @@ type pollMsg struct {
 
 type tickMsg time.Time
 
+type sshDoneMsg struct{ err error }
+
+// Options tunes the interactive fleet monitor.
+type Options struct {
+	Interval    time.Duration // auto-refresh period
+	PollTimeout time.Duration // upper bound for one poll of all nodes
+}
+
 type model struct {
 	mgr      *fleet.Manager
-	interval time.Duration
+	opts     Options
 	snap     fleet.Snapshot
 	err      error
 	cursor   int
 	loading  bool
+	lastPoll time.Time
+	flash    string
 	width    int
 	height   int
 }
 
 // Run launches the interactive Bubble Tea fleet monitor.
-func Run(mgr *fleet.Manager, interval time.Duration) error {
-	if interval <= 0 {
-		interval = 10 * time.Second
+func Run(mgr *fleet.Manager, opts Options) error {
+	if opts.Interval <= 0 {
+		opts.Interval = 10 * time.Second
 	}
-	m := model{
-		mgr:      mgr,
-		interval: interval,
-		loading:  true,
+	if opts.PollTimeout <= 0 {
+		opts.PollTimeout = 5 * time.Second
 	}
+	m := model{mgr: mgr, opts: opts, loading: true}
 	p := tea.NewProgram(m, tea.WithAltScreen())
 	_, err := p.Run()
 	return err
@@ -60,8 +72,9 @@ func (m model) Init() tea.Cmd {
 }
 
 func (m model) doPoll() tea.Cmd {
+	timeout := m.opts.PollTimeout
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		snap, err := m.mgr.Poll(ctx)
 		return pollMsg{snap: snap, err: err}
@@ -69,17 +82,24 @@ func (m model) doPoll() tea.Cmd {
 }
 
 func (m model) scheduleTick() tea.Cmd {
-	return tea.Tick(m.interval, func(t time.Time) tea.Msg { return tickMsg(t) })
+	return tea.Tick(m.opts.Interval, func(t time.Time) tea.Msg { return tickMsg(t) })
+}
+
+func (m model) selected() (fleet.NodeState, bool) {
+	if m.cursor >= 0 && m.cursor < len(m.snap.Nodes) {
+		return m.snap.Nodes[m.cursor], true
+	}
+	return fleet.NodeState{}, false
 }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
-		m.width = msg.Width
-		m.height = msg.Height
+		m.width, m.height = msg.Width, msg.Height
 	case tea.KeyMsg:
+		m.flash = ""
 		switch msg.String() {
-		case "q", "ctrl+c":
+		case "q", "ctrl+c", "esc":
 			return m, tea.Quit
 		case "up", "k":
 			if m.cursor > 0 {
@@ -89,158 +109,319 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.cursor < len(m.snap.Nodes)-1 {
 				m.cursor++
 			}
+		case "home", "g":
+			m.cursor = 0
+		case "end", "G":
+			m.cursor = max(0, len(m.snap.Nodes)-1)
 		case "r":
+			if !m.loading {
+				m.loading = true
+				return m, m.doPoll()
+			}
+		case "s", "enter":
+			n, ok := m.selected()
+			if !ok {
+				break
+			}
+			if n.Peer.Self {
+				m.flash = "this is the local machine"
+				break
+			}
+			if !n.Peer.Online {
+				m.flash = n.Name + " is offline"
+				break
+			}
+			// Hand the terminal to an interactive ssh session; the view
+			// resumes (and refreshes) when it exits.
+			c := exec.Command("ssh", sshTarget(n))
+			return m, tea.ExecProcess(c, func(err error) tea.Msg { return sshDoneMsg{err} })
+		}
+	case sshDoneMsg:
+		if msg.err != nil {
+			m.flash = "ssh: " + msg.err.Error()
+		}
+		if !m.loading {
 			m.loading = true
 			return m, m.doPoll()
 		}
 	case tickMsg:
-		m.loading = true
-		return m, tea.Batch(m.doPoll(), m.scheduleTick())
+		cmds := []tea.Cmd{m.scheduleTick()}
+		if !m.loading { // never stack polls when one is slower than the interval
+			m.loading = true
+			cmds = append(cmds, m.doPoll())
+		}
+		return m, tea.Batch(cmds...)
 	case pollMsg:
 		m.loading = false
 		m.err = msg.err
 		if msg.err == nil {
 			m.snap = msg.snap
-			if m.cursor >= len(m.snap.Nodes) && len(m.snap.Nodes) > 0 {
-				m.cursor = len(m.snap.Nodes) - 1
+			m.lastPoll = time.Now()
+			if m.cursor >= len(m.snap.Nodes) {
+				m.cursor = max(0, len(m.snap.Nodes)-1)
 			}
 		}
 	}
 	return m, nil
 }
 
+func sshTarget(n fleet.NodeState) string {
+	if n.Role != "" || n.Peer.DNSName == "" { // inventory node: name is the ssh alias
+		return n.Name
+	}
+	return n.Peer.DNSName
+}
+
 func (m model) View() string {
 	var b strings.Builder
-
-	status := "live"
-	if m.loading {
-		status = "polling..."
-	}
-	header := fmt.Sprintf("%s  %s",
-		titleStyle.Render("noglass fleet"),
-		dimStyle.Render(fmt.Sprintf("%s • %d nodes (%d online, %d agent) • refresh %s",
-			status, m.snap.Summary.Total, m.snap.Summary.Online, m.snap.Summary.AgentReady, m.interval)),
-	)
-	b.WriteString(header + "\n\n")
+	b.WriteString(m.header() + "\n\n")
 
 	if m.err != nil {
-		b.WriteString(failStyle.Render("error: "+m.err.Error()) + "\n")
+		b.WriteString(failStyle.Render("error: "+m.err.Error()) + "\n\n")
 	}
 
 	if len(m.snap.Nodes) == 0 {
 		if m.loading {
-			b.WriteString(dimStyle.Render("Discovering Tailscale peers...") + "\n")
+			b.WriteString(dimStyle.Render("Probing fleet…") + "\n")
 		} else {
-			b.WriteString(dimStyle.Render("No matching Tailscale macOS peers found.") + "\n")
+			b.WriteString(dimStyle.Render("No nodes found.") + "\n")
 		}
 	} else {
-		// Table header
-		b.WriteString(dimStyle.Render(fmt.Sprintf("  %-18s %-15s %-11s %-18s %-14s %-12s",
-			"NODE", "TAILSCALE IP", "STATE", "BATTERY / UPS", "LOAD / RAM", "DOCTOR")) + "\n")
-		b.WriteString(dimStyle.Render(strings.Repeat("─", 94)) + "\n")
-
+		b.WriteString(dimStyle.Render(fmt.Sprintf("    %-16s %-8s %-11s %-17s %-12s %-9s %s",
+			"NODE", "ROLE", "LINK", "POWER", "LOAD/RAM", "DOCTOR", "DRIFT")) + "\n")
 		for i, n := range m.snap.Nodes {
-			line := formatNodeRow(n)
+			row := formatNodeRow(n)
 			if i == m.cursor {
-				b.WriteString(selStyle.Render("▸ "+line) + "\n")
+				b.WriteString(selStyle.Render(keyStyle.Render("▸ ")+row) + "\n")
 			} else {
-				b.WriteString("  " + line + "\n")
+				b.WriteString("  " + row + "\n")
 			}
 		}
-
-		// Selected node detail pane
-		if m.cursor >= 0 && m.cursor < len(m.snap.Nodes) {
-			b.WriteString("\n" + renderDetailPane(m.snap.Nodes[m.cursor]) + "\n")
+		if n, ok := m.selected(); ok {
+			b.WriteString("\n" + renderDetailPane(n, m.width) + "\n")
 		}
 	}
 
-	b.WriteString("\n" + dimStyle.Render("↑/↓ select  •  r refresh  •  q quit"))
+	footer := fmt.Sprintf("%s select  %s ssh  %s refresh  %s quit",
+		keyStyle.Render("↑↓"), keyStyle.Render("s/⏎"), keyStyle.Render("r"), keyStyle.Render("q"))
+	if m.flash != "" {
+		footer = warnStyle.Render(m.flash) + "   " + footer
+	}
+	b.WriteString("\n" + dimStyle.Render(footer))
 	return b.String()
 }
 
-func formatNodeRow(n fleet.NodeState) string {
-	name := truncate(n.Peer.HostName, 18)
-	ip := truncate(n.Peer.IPv4, 15)
-
-	stateStr := dimStyle.Render(fmt.Sprintf("%-11s", "offline"))
-	if n.AgentReachable {
-		stateStr = passStyle.Render(fmt.Sprintf("%-11s", fmt.Sprintf("agent %dms", n.LatencyMs)))
-	} else if n.Peer.Online {
-		stateStr = warnStyle.Render(fmt.Sprintf("%-11s", "ts-only"))
-	}
-
-	battStr := fmt.Sprintf("%-18s", "—")
-	loadStr := fmt.Sprintf("%-14s", "—")
-	docStr := fmt.Sprintf("%-12s", "—")
-
-	if n.AgentReachable && n.Snapshot != nil {
-		st := n.Snapshot
-		if st.Battery.Present {
-			lim := "no-cap"
-			if st.Battery.ChargeLimitPct > 0 {
-				lim = fmt.Sprintf("cap %d%%", st.Battery.ChargeLimitPct)
-			}
-			battStr = fmt.Sprintf("%-18s", fmt.Sprintf("%d%% (%s)", st.Battery.Percent, lim))
-		} else {
-			battStr = fmt.Sprintf("%-18s", "desktop (AC)")
+func (m model) header() string {
+	s := m.snap.Summary
+	reach, headless, doctorFail, drift := 0, 0, 0, 0
+	for _, n := range m.snap.Nodes {
+		if n.AgentReachable || n.Via == "ssh" {
+			reach++
 		}
-		loadPart := strings.Fields(st.Host.LoadAvg)
-		load1 := "?"
-		if len(loadPart) > 0 {
-			load1 = loadPart[0]
+		if n.Headless {
+			headless++
 		}
-		loadStr = fmt.Sprintf("%-14s", fmt.Sprintf("%s / %.0fG", load1, st.Host.MemoryGB))
-	}
-
-	if n.Doctor != nil {
-		raw := fmt.Sprintf("%dP %dW %dF", n.Doctor.Passed, n.Doctor.Warned, n.Doctor.Failed)
-		switch {
-		case n.Doctor.Failed > 0:
-			docStr = failStyle.Render(fmt.Sprintf("%-12s", raw))
-		case n.Doctor.Warned > 0:
-			docStr = warnStyle.Render(fmt.Sprintf("%-12s", raw))
-		default:
-			docStr = passStyle.Render(fmt.Sprintf("%-12s", raw))
+		if n.Doctor != nil && n.Doctor.Failed > 0 {
+			doctorFail++
+		}
+		if len(n.Extra) > 0 {
+			drift++
 		}
 	}
-
-	return fmt.Sprintf("%-18s %-15s %s %s %s %s", name, ip, stateStr, battStr, loadStr, docStr)
+	parts := []string{fmt.Sprintf("%d nodes", s.Total), fmt.Sprintf("%d reachable", reach)}
+	if headless > 0 {
+		parts = append(parts, fmt.Sprintf("%d headless", headless))
+	}
+	if s.OnBattery > 0 {
+		parts = append(parts, warnStyle.Render(fmt.Sprintf("%d on battery", s.OnBattery)))
+	}
+	if doctorFail > 0 {
+		parts = append(parts, failStyle.Render(fmt.Sprintf("%d failing doctor", doctorFail)))
+	}
+	if drift > 0 {
+		parts = append(parts, warnStyle.Render(fmt.Sprintf("%d with drift", drift)))
+	}
+	state := ""
+	if !m.lastPoll.IsZero() {
+		state = "updated " + m.lastPoll.Format("15:04:05")
+	}
+	if m.loading {
+		state = strings.TrimSpace("↻ " + state)
+	}
+	return titleStyle.Render("noglass fleet") + "  " +
+		dimStyle.Render(strings.Join(parts, " · ")) + "  " + dimStyle.Render(state)
 }
 
-func renderDetailPane(n fleet.NodeState) string {
+// health is the one-glance status dot for a node.
+func health(n fleet.NodeState) string {
+	switch {
+	case !n.Peer.Online:
+		return dimStyle.Render("○")
+	case !n.AgentReachable && n.Via == "":
+		return failStyle.Render("●")
+	case n.Doctor != nil && n.Doctor.Failed > 0:
+		return failStyle.Render("●")
+	case (n.Doctor != nil && n.Doctor.Warned > 0) || len(n.Extra) > 0:
+		return warnStyle.Render("●")
+	default:
+		return passStyle.Render("●")
+	}
+}
+
+// fmtLatency shows a probe's round-trip; ssh probes include the remote
+// checks, so they are seconds rather than milliseconds.
+func fmtLatency(ms int64) string {
+	if ms >= 1000 {
+		return fmt.Sprintf("%.1fs", float64(ms)/1000)
+	}
+	return fmt.Sprintf("%dms", ms)
+}
+
+func pad(s string, w int) string { return fmt.Sprintf("%-*s", w, truncate(s, w)) }
+
+func formatNodeRow(n fleet.NodeState) string {
+	name := pad(n.Name, 16)
+	role := dimStyle.Render(pad(n.Role, 8))
+
+	var link string
+	switch {
+	case !n.Peer.Online:
+		link = dimStyle.Render(pad("offline", 11))
+	case n.Peer.Self:
+		link = passStyle.Render(pad("local", 11))
+	case n.Via != "":
+		link = passStyle.Render(pad(n.Via+" "+fmtLatency(n.LatencyMs), 11))
+	default:
+		link = failStyle.Render(pad("unreachable", 11))
+	}
+
+	power, load, doc := pad("—", 17), pad("—", 12), pad("—", 9)
+	if st := n.Snapshot; st != nil {
+		switch {
+		case !st.Battery.Present:
+			power = pad("desktop", 17)
+		case st.Battery.PowerSource == "Battery Power":
+			power = warnStyle.Render(pad(fmt.Sprintf("BATTERY %d%%", st.Battery.Percent), 17))
+		default:
+			cap := "no cap"
+			if st.Battery.ChargeLimitPct > 0 {
+				cap = fmt.Sprintf("cap %d%%", st.Battery.ChargeLimitPct)
+			}
+			txt := pad(fmt.Sprintf("AC %d%% %s", st.Battery.Percent, cap), 17)
+			if st.Battery.ChargeLimitPct == 0 && n.Headless {
+				power = warnStyle.Render(txt)
+			} else {
+				power = txt
+			}
+		}
+		load1 := "?"
+		if f := strings.Fields(st.Host.LoadAvg); len(f) > 0 {
+			load1 = f[0]
+		}
+		load = pad(fmt.Sprintf("%s / %.0fG", load1, st.Host.MemoryGB), 12)
+	} else if n.NoNoglass && n.Via != "" {
+		power = dimStyle.Render(pad("no noglass", 17))
+	} else if n.StatusErr {
+		power = failStyle.Render(pad("status failed", 17))
+	}
+	if d := n.Doctor; d != nil {
+		switch {
+		case d.Failed > 0:
+			doc = failStyle.Render(pad(fmt.Sprintf("%dF %dW", d.Failed, d.Warned), 9))
+		case d.Warned > 0:
+			doc = warnStyle.Render(pad(fmt.Sprintf("%dW", d.Warned), 9))
+		default:
+			doc = passStyle.Render(pad("ok", 9))
+		}
+	}
+	drift := dimStyle.Render("—")
+	if n.ExtraChecked {
+		if len(n.Extra) > 0 {
+			drift = warnStyle.Render(fmt.Sprintf("%d", len(n.Extra)))
+		} else {
+			drift = passStyle.Render("ok")
+		}
+	}
+	return fmt.Sprintf("%s %s %s %s %s %s %s %s", health(n), name, role, link, power, load, doc, drift)
+}
+
+// detailWidth is the room for a value inside the detail box (box border,
+// padding and the label column); long remote lines are cut, not wrapped.
+var detailWidth = 0
+
+func line(b *strings.Builder, label, value string) {
+	if detailWidth > 10 && !strings.Contains(value, "\x1b") && lipgloss.Width(value) > detailWidth {
+		value = truncate(value, detailWidth)
+	}
+	b.WriteString(labelStyle.Render(label) + value + "\n")
+}
+
+func renderDetailPane(n fleet.NodeState, width int) string {
+	detailWidth = width - 4 - 9
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s (%s)\n", titleStyle.Render(n.Peer.HostName), n.Peer.DNSName)
-	if !n.AgentReachable {
-		fmt.Fprintf(&b, "Status : %s\n", n.AgentError)
-		fmt.Fprintf(&b, "Hint   : run `noglass bootstrap <user>@%s -f profiles/base-slabtop.yaml` or `sudo noglass agent install`\n", n.Peer.IPv4)
-		return boxStyle.Render(strings.TrimRight(b.String(), "\n"))
+	title := titleStyle.Render(n.Name)
+	if n.Role != "" {
+		title += dimStyle.Render("  " + n.Role)
+	}
+	if n.Headless {
+		title += dimStyle.Render(" · headless")
+	}
+	if n.Peer.IPv4 != "" {
+		title += dimStyle.Render(" · " + n.Peer.IPv4)
+	}
+	b.WriteString(title + "\n")
+
+	switch {
+	case !n.Peer.Online:
+		line(&b, "status", dimStyle.Render("offline in Tailscale"))
+	case n.Via == "" && !n.AgentReachable:
+		line(&b, "status", failStyle.Render(n.AgentError))
 	}
 
-	st := n.Snapshot
-	fmt.Fprintf(&b, "HW     : %s | %s (%d cores, %.0f GB RAM) | macOS %s [%s]\n",
-		st.Host.Model, st.Host.CPU, st.Host.CPUCores, st.Host.MemoryGB, st.Host.MacOSVersion, st.Host.Arch)
-	fmt.Fprintf(&b, "Power  : sleep=%d autorestart=%d SleepDisabled=%v caffeinate=%v | UPS=%s\n",
-		st.Power.AC["sleep"], st.Power.AC["autorestart"], st.Power.SleepDisabled, st.Power.CaffeinateRunning, st.UPS.Mode)
-	if st.Battery.Present {
-		fmt.Fprintf(&b, "Battery: %d%% (%s) | health %.1f%% (%d cycles) | %.1f°C | %.1fW | limit %d%%\n",
-			st.Battery.Percent, st.Battery.PowerSource, st.Battery.HealthPercent, st.Battery.CycleCount,
-			st.Battery.TempCelsius, st.Battery.PowerWatts, st.Battery.ChargeLimitPct)
+	if st := n.Snapshot; st != nil {
+		line(&b, "hardware", fmt.Sprintf("%s · %s (%d cores, %.0f GB)", st.Host.Model, st.Host.CPU, st.Host.CPUCores, st.Host.MemoryGB))
+		os := "macOS " + st.Host.MacOSVersion
+		if st.Host.Uptime != "" {
+			os += dimStyle.Render(" · up " + st.Host.Uptime)
+		}
+		line(&b, "system", os)
+		line(&b, "power", fmt.Sprintf("sleep=%d autorestart=%d SleepDisabled=%v caffeinate=%v",
+			st.Power.AC["sleep"], st.Power.AC["autorestart"], st.Power.SleepDisabled, st.Power.CaffeinateRunning))
+		if st.Battery.Present {
+			line(&b, "battery", fmt.Sprintf("%d%% %s · health %.0f%% · %d cycles · %.0f°C",
+				st.Battery.Percent, st.Battery.PowerSource, st.Battery.HealthPercent, st.Battery.CycleCount, st.Battery.TempCelsius))
+		}
+		disk := "free " + st.Host.Disk.RootFreeGB
+		if st.Host.Disk.SMARTStatus != "" {
+			disk += " · SMART " + st.Host.Disk.SMARTStatus
+		}
+		line(&b, "disk", disk)
 	}
-	fmt.Fprintf(&b, "Disk   : free %s | SMART=%s\n", st.Host.Disk.RootFreeGB, st.Host.Disk.SMARTStatus)
 
-	if n.Doctor != nil {
-		for _, c := range n.Doctor.Checks {
+	if d := n.Doctor; d != nil {
+		for _, c := range d.Checks {
 			if c.Status == doctor.Pass {
 				continue
 			}
-			tag := warnStyle.Render("[WARN]")
+			tag := warnStyle.Render("WARN")
 			if c.Status == doctor.Fail {
-				tag = failStyle.Render("[FAIL]")
+				tag = failStyle.Render("FAIL")
 			}
-			fmt.Fprintf(&b, "%s %s\n", tag, c.Summary)
+			line(&b, "doctor", tag+" "+truncate(c.Summary, max(10, detailWidth-5)))
+			if c.Fix != "" {
+				line(&b, "", dimStyle.Render("→ "+truncate(c.Fix, max(10, detailWidth-2))))
+			}
 		}
 	}
-	return boxStyle.Render(strings.TrimRight(b.String(), "\n"))
+	for _, e := range n.Extra {
+		line(&b, "drift", sanitizeTerm(e))
+	}
+
+	style := boxStyle
+	if width > 4 {
+		style = style.Width(width - 2)
+	}
+	return style.Render(strings.TrimRight(b.String(), "\n"))
 }
 
 func truncate(s string, max int) string {

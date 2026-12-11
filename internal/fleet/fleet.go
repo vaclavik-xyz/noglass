@@ -30,10 +30,31 @@ type Options struct {
 	Timeout       time.Duration
 	ActionTimeout time.Duration
 	WithDoctor    bool
+
+	// Inventory, when set, replaces Tailscale discovery: exactly these
+	// machines are shown, addressed by their ssh alias.
+	Inventory []InventoryNode
+	// Transport: "agent" (HTTP agent only), "ssh" (ssh only) or "auto"
+	// (agent first, ssh when no agent answers). Empty means "agent", or
+	// "auto" when an inventory is given.
+	Transport string
+	// SSHExtra is an optional shell command run on each node over ssh; its
+	// output lines are shown with the node (e.g. a dotfiles drift check).
+	SSHExtra string
 }
 
 // NodeState combines Tailscale peer discovery with live noglass agent telemetry.
 type NodeState struct {
+	Name      string   `json:"name"`
+	Role      string   `json:"role,omitempty"`
+	Headless  bool     `json:"headless,omitempty"`
+	Via       string   `json:"via,omitempty"` // "agent" or "ssh"
+	NoNoglass bool     `json:"no_noglass,omitempty"`
+	Extra     []string `json:"extra,omitempty"`
+	// ExtraChecked is true when the SSHExtra command actually ran, so an
+	// empty Extra means "no drift" rather than "not checked".
+	ExtraChecked   bool                `json:"extra_checked,omitempty"`
+	StatusErr      bool                `json:"status_error,omitempty"` // noglass present, status failed
 	Peer           tailscale.Peer      `json:"peer"`
 	AgentURL       string              `json:"agent_url,omitempty"`
 	AgentReachable bool                `json:"agent_reachable"`
@@ -79,6 +100,12 @@ func NewManager(opts Options, r execx.Runner) *Manager {
 	if opts.ActionTimeout <= 0 {
 		opts.ActionTimeout = 30 * time.Second
 	}
+	if opts.Transport == "" {
+		opts.Transport = "agent"
+		if len(opts.Inventory) > 0 {
+			opts.Transport = "auto"
+		}
+	}
 	return &Manager{
 		opts:         opts,
 		runner:       r,
@@ -93,23 +120,19 @@ func (m *Manager) baseURL(ip string) string {
 
 // Poll discovers Tailscale peers and concurrently fetches live status (and optional doctor) from agents.
 func (m *Manager) Poll(ctx context.Context) (Snapshot, error) {
-	peers, err := tailscale.DiscoverPeers(ctx, m.runner, tailscale.DiscoverOptions{
-		OnlyMacOS: !m.opts.AllOS,
-		Tag:       m.opts.Tag,
-		Names:     m.opts.Names,
-	})
+	targets, err := m.targets(ctx)
 	if err != nil {
 		return Snapshot{}, err
 	}
 
-	nodes := make([]NodeState, len(peers))
+	nodes := make([]NodeState, len(targets))
 	var wg sync.WaitGroup
-	for i, p := range peers {
+	for i, t := range targets {
 		wg.Add(1)
-		go func(idx int, peer tailscale.Peer) {
+		go func(idx int, t target) {
 			defer wg.Done()
-			nodes[idx] = m.probePeer(ctx, peer)
-		}(i, p)
+			nodes[idx] = m.probe(ctx, t)
+		}(i, t)
 	}
 	wg.Wait()
 
@@ -122,8 +145,10 @@ func (m *Manager) Poll(ctx context.Context) (Snapshot, error) {
 		if n.Peer.Online {
 			snap.Summary.Online++
 		}
-		if n.AgentReachable {
-			snap.Summary.AgentReady++
+		if n.AgentReachable || n.Via == "ssh" {
+			if n.AgentReachable {
+				snap.Summary.AgentReady++
+			}
 			if n.Snapshot != nil && n.Snapshot.Battery.Present && n.Snapshot.Battery.PowerSource == "Battery Power" {
 				snap.Summary.OnBattery++
 			}
@@ -134,6 +159,124 @@ func (m *Manager) Poll(ctx context.Context) (Snapshot, error) {
 		}
 	}
 	return snap, nil
+}
+
+// target is one node to probe: a Tailscale peer plus optional inventory data.
+type target struct {
+	peer tailscale.Peer
+	inv  *InventoryNode
+}
+
+func (m *Manager) targets(ctx context.Context) ([]target, error) {
+	if len(m.opts.Inventory) == 0 {
+		peers, err := tailscale.DiscoverPeers(ctx, m.runner, tailscale.DiscoverOptions{
+			OnlyMacOS: !m.opts.AllOS,
+			Tag:       m.opts.Tag,
+			Names:     m.opts.Names,
+		})
+		if err != nil {
+			return nil, err
+		}
+		out := make([]target, len(peers))
+		for i, p := range peers {
+			out[i] = target{peer: p}
+		}
+		return out, nil
+	}
+
+	// Inventory mode: Tailscale only tells us who is online and which node
+	// is this machine. Without Tailscale every node is simply tried.
+	byIP := map[string]tailscale.Peer{}
+	peers, tsErr := tailscale.DiscoverPeers(ctx, m.runner, tailscale.DiscoverOptions{})
+	if tsErr == nil {
+		for _, p := range peers {
+			for _, ip := range p.TailscaleIPs {
+				byIP[ip] = p
+			}
+		}
+	}
+	var out []target
+	for i := range m.opts.Inventory {
+		inv := m.opts.Inventory[i]
+		if len(m.opts.Names) > 0 && !containsFold(m.opts.Names, inv.Name) {
+			continue
+		}
+		p, ok := byIP[inv.IP]
+		if !ok {
+			p = tailscale.Peer{IPv4: inv.IP, TailscaleIPs: []string{inv.IP}, Online: tsErr != nil}
+		}
+		p.HostName = inv.Name
+		if p.IPv4 == "" {
+			p.IPv4 = inv.IP
+		}
+		out = append(out, target{peer: p, inv: &inv})
+	}
+	return out, nil
+}
+
+func containsFold(list []string, s string) bool {
+	for _, v := range list {
+		if strings.EqualFold(strings.TrimSpace(v), s) {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Manager) probe(ctx context.Context, t target) NodeState {
+	var ns NodeState
+	if m.opts.Transport != "ssh" {
+		ns = m.probePeer(ctx, t.peer)
+	} else {
+		ns = NodeState{Peer: t.peer}
+		if !t.peer.Online {
+			ns.AgentError = "peer offline"
+		}
+	}
+	ns.Name = t.peer.HostName
+	withDoctor := m.opts.WithDoctor
+	if t.inv != nil {
+		ns.Name, ns.Role, ns.Headless = t.inv.Name, t.inv.Role, t.inv.Headless
+		// Survivability checks only mean something on headless nodes.
+		withDoctor = withDoctor && t.inv.Headless
+	}
+	if ns.AgentReachable {
+		ns.Via = "agent"
+		if t.inv != nil && !t.inv.Headless {
+			ns.Doctor = nil // same rule as the ssh path
+		}
+		// The agent has no drift check; run the extra command over ssh so
+		// agent nodes are not shown as drift-free without being checked.
+		if m.opts.SSHExtra != "" && m.opts.Transport != "agent" {
+			if res, _, err := m.probeSSH(ctx, m.sshTarget(t), t.peer.Self, false); err == nil {
+				ns.Extra, ns.ExtraChecked = res.Extra, true
+			}
+		}
+		return ns
+	}
+	if m.opts.Transport == "agent" || !t.peer.Online {
+		return ns
+	}
+	res, lat, err := m.probeSSH(ctx, m.sshTarget(t), t.peer.Self, withDoctor)
+	if err != nil {
+		ns.AgentError = conciseErr(err)
+		return ns
+	}
+	ns.Via = "ssh"
+	ns.AgentError = ""
+	ns.LatencyMs = lat.Milliseconds()
+	ns.Snapshot, ns.Doctor, ns.Extra, ns.NoNoglass, ns.StatusErr = res.Snapshot, res.Doctor, res.Extra, res.NoNoglass, res.StatusErr
+	ns.ExtraChecked = m.opts.SSHExtra != ""
+	return ns
+}
+
+// sshTarget is how a node is reached over ssh: its inventory name (an ssh
+// alias), else its MagicDNS name.
+func (m *Manager) sshTarget(t target) string {
+	if t.inv == nil && t.peer.DNSName != "" {
+		return t.peer.DNSName
+	}
+	return t.peer.HostName
 }
 
 func (m *Manager) probePeer(ctx context.Context, p tailscale.Peer) NodeState {
