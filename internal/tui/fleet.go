@@ -321,6 +321,8 @@ func formatNodeRow(n fleet.NodeState) string {
 		load = pad(fmt.Sprintf("%s / %.0fG", load1, st.Host.MemoryGB), 12)
 	} else if n.NoNoglass && n.Via != "" {
 		power = dimStyle.Render(pad("no noglass", 17))
+	} else if n.StatusErr {
+		power = failStyle.Render(pad("status failed", 17))
 	}
 	if d := n.Doctor; d != nil {
 		switch {
@@ -333,7 +335,7 @@ func formatNodeRow(n fleet.NodeState) string {
 		}
 	}
 	drift := dimStyle.Render("—")
-	if n.Via != "" || n.AgentReachable {
+	if n.ExtraChecked {
 		if len(n.Extra) > 0 {
 			drift = warnStyle.Render(fmt.Sprintf("%d", len(n.Extra)))
 		} else {

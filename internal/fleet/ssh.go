@@ -18,6 +18,7 @@ const (
 	markDoctor = "@@NOGLASS-DOCTOR@@"
 	markExtra  = "@@NOGLASS-EXTRA@@"
 	markEnd    = "@@NOGLASS-END@@"
+	markNone   = "@@NOGLASS-MISSING@@"
 )
 
 // sshProbeScript builds the remote shell script. noglass lives in
@@ -26,7 +27,7 @@ const (
 func sshProbeScript(withDoctor bool, extra string) string {
 	var b strings.Builder
 	b.WriteString(`export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; `)
-	b.WriteString(`echo ` + markStatus + `; command -v noglass >/dev/null 2>&1 && noglass status --json 2>/dev/null; `)
+	b.WriteString(`echo ` + markStatus + `; if command -v noglass >/dev/null 2>&1; then noglass status --json 2>/dev/null; else echo ` + markNone + `; fi; `)
 	if withDoctor {
 		b.WriteString(`echo ` + markDoctor + `; command -v noglass >/dev/null 2>&1 && noglass doctor --json 2>/dev/null; `)
 	}
@@ -41,7 +42,8 @@ type sshResult struct {
 	Snapshot  *agent.NodeSnapshot
 	Doctor    *doctor.Report
 	Extra     []string
-	NoNoglass bool
+	NoNoglass bool // noglass is not installed on the node
+	StatusErr bool // noglass is installed but its status failed
 }
 
 // parseSSHProbe splits the combined output into its sections. It only
@@ -69,7 +71,9 @@ func parseSSHProbe(out string) (sshResult, error) {
 		}
 	}
 
-	if s := strings.TrimSpace(text(sections[markStatus])); s != "" {
+	if s := strings.TrimSpace(text(sections[markStatus])); s == markNone {
+		res.NoNoglass = true
+	} else if s != "" {
 		var snap agent.NodeSnapshot
 		if err := json.Unmarshal([]byte(s), &snap); err != nil {
 			return res, fmt.Errorf("parse remote noglass status: %w", err)
@@ -77,7 +81,7 @@ func parseSSHProbe(out string) (sshResult, error) {
 		snap.Timestamp = time.Now().UTC()
 		res.Snapshot = &snap
 	} else {
-		res.NoNoglass = true
+		res.StatusErr = true
 	}
 	if s := strings.TrimSpace(text(sections[markDoctor])); s != "" {
 		var rep doctor.Report

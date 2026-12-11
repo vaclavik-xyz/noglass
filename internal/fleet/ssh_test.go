@@ -4,11 +4,16 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/vaclavik-xyz/noglass/internal/execx"
+	"github.com/vaclavik-xyz/noglass/internal/tailscale"
 )
 
 func TestParseInventory(t *testing.T) {
@@ -57,12 +62,20 @@ func TestParseSSHProbe(t *testing.T) {
 }
 
 func TestParseSSHProbeWithoutNoglassOrEnd(t *testing.T) {
-	res, err := parseSSHProbe(markStatus + "\n" + markExtra + "\nfine\n" + markEnd + "\n")
+	res, err := parseSSHProbe(markStatus + "\n" + markNone + "\n" + markExtra + "\nfine\n" + markEnd + "\n")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !res.NoNoglass || res.Snapshot != nil || len(res.Extra) != 1 {
+	if !res.NoNoglass || res.StatusErr || res.Snapshot != nil || len(res.Extra) != 1 {
 		t.Fatalf("node without noglass: %+v", res)
+	}
+	// noglass present but `status --json` printed nothing: a failure, not "missing".
+	res, err = parseSSHProbe(markStatus + "\n" + markEnd + "\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.NoNoglass || !res.StatusErr {
+		t.Fatalf("failed status must not read as not installed: %+v", res)
 	}
 	if _, err := parseSSHProbe(markStatus + "\n" + statusJSON + "\n"); err == nil {
 		t.Fatalf("a probe cut off before the end marker must be an error")
@@ -82,10 +95,15 @@ func (s *stubRunner) LookPath(string) (string, error) { return "", errors.New("n
 func (s *stubRunner) Stat(string) (fs.FileInfo, error) { return nil, errors.New("not found") }
 
 func (s *stubRunner) Run(_ context.Context, name string, args ...string) (execx.CmdResult, error) {
-	if name != "ssh" {
+	var target, script string
+	switch name {
+	case "ssh":
+		target, script = args[len(args)-2], args[len(args)-1]
+	case "/bin/sh": // the local machine is probed without ssh
+		target, script = "LOCAL", args[len(args)-1]
+	default:
 		return execx.CmdResult{ExitCode: 1}, errors.New("unexpected command " + name)
 	}
-	target, script := args[len(args)-2], args[len(args)-1]
 	s.mu.Lock()
 	s.scripts[target] = script
 	s.mu.Unlock()
@@ -164,4 +182,78 @@ func TestAgentTransportNeverUsesSSH(t *testing.T) {
 	if snap.Nodes[0].Via != "" {
 		t.Fatalf("no transport answered, Via must stay empty: %+v", snap.Nodes[0])
 	}
+}
+
+func TestAutoFallsBackToSSHWhenNoAgent(t *testing.T) {
+	r := &stubRunner{OSRunner: execx.NewOSRunner(true), scripts: map[string]string{}}
+	mgr := NewManager(Options{
+		AgentPort: 1, // nothing listens on 127.0.0.1:1
+		SSHExtra:  "fleet check",
+		Inventory: []InventoryNode{{Name: "merkur", IP: "127.0.0.1", Managed: true, Headless: true}},
+	}, r) // Transport defaults to auto with an inventory
+	snap, err := mgr.Poll(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := snap.Nodes[0]
+	if n.Via != "ssh" || n.AgentError != "" || n.Snapshot == nil || !n.ExtraChecked {
+		t.Fatalf("auto must fall back to ssh and clear the agent error: %+v", n)
+	}
+	if _, ok := r.scripts["merkur"]; !ok {
+		t.Fatalf("ssh probe did not run")
+	}
+}
+
+func TestAgentNodeStillGetsDriftOverSSH(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/doctor") {
+			_, _ = w.Write([]byte(doctorJSON))
+			return
+		}
+		_, _ = w.Write([]byte(`{"version":"v0.3"}`))
+	}))
+	defer ts.Close()
+	u, _ := url.Parse(ts.URL)
+	port, _ := strconv.Atoi(u.Port())
+
+	r := &stubRunner{OSRunner: execx.NewOSRunner(true), scripts: map[string]string{}}
+	mgr := NewManager(Options{
+		AgentPort:  port,
+		WithDoctor: true,
+		SSHExtra:   "fleet check",
+		Inventory:  []InventoryNode{{Name: "jupiter", IP: "127.0.0.1", Managed: true}},
+	}, r)
+	snap, err := mgr.Poll(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := snap.Nodes[0]
+	if n.Via != "agent" || !n.ExtraChecked || len(n.Extra) != 1 {
+		t.Fatalf("agent node must still get the ssh drift check: %+v", n)
+	}
+	if n.Doctor != nil {
+		t.Fatalf("doctor must be dropped for non-headless inventory nodes on the agent path too")
+	}
+	if strings.Contains(r.scripts["jupiter"], markDoctor) {
+		t.Fatalf("drift-only ssh probe must not run doctor")
+	}
+}
+
+func TestSelfIsProbedLocally(t *testing.T) {
+	r := &stubRunner{OSRunner: execx.NewOSRunner(true), scripts: map[string]string{}}
+	mgr := NewManager(Options{Transport: "ssh"}, r)
+	ns := mgr.probe(context.Background(), target{
+		peer: tailscalePeer("jupiter", "127.0.0.1", true),
+		inv:  &InventoryNode{Name: "jupiter", IP: "127.0.0.1", Managed: true},
+	})
+	if ns.Via != "ssh" || ns.Snapshot == nil {
+		t.Fatalf("self probe failed: %+v", ns)
+	}
+	if _, ok := r.scripts["LOCAL"]; !ok || len(r.scripts) != 1 {
+		t.Fatalf("self must run via /bin/sh, not ssh: %v", r.scripts)
+	}
+}
+
+func tailscalePeer(name, ip string, self bool) tailscale.Peer {
+	return tailscale.Peer{HostName: name, IPv4: ip, TailscaleIPs: []string{ip}, Online: true, Self: self}
 }

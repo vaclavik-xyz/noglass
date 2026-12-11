@@ -45,12 +45,16 @@ type Options struct {
 
 // NodeState combines Tailscale peer discovery with live noglass agent telemetry.
 type NodeState struct {
-	Name           string              `json:"name"`
-	Role           string              `json:"role,omitempty"`
-	Headless       bool                `json:"headless,omitempty"`
-	Via            string              `json:"via,omitempty"` // "agent" or "ssh"
-	NoNoglass      bool                `json:"no_noglass,omitempty"`
-	Extra          []string            `json:"extra,omitempty"`
+	Name      string   `json:"name"`
+	Role      string   `json:"role,omitempty"`
+	Headless  bool     `json:"headless,omitempty"`
+	Via       string   `json:"via,omitempty"` // "agent" or "ssh"
+	NoNoglass bool     `json:"no_noglass,omitempty"`
+	Extra     []string `json:"extra,omitempty"`
+	// ExtraChecked is true when the SSHExtra command actually ran, so an
+	// empty Extra means "no drift" rather than "not checked".
+	ExtraChecked   bool                `json:"extra_checked,omitempty"`
+	StatusErr      bool                `json:"status_error,omitempty"` // noglass present, status failed
 	Peer           tailscale.Peer      `json:"peer"`
 	AgentURL       string              `json:"agent_url,omitempty"`
 	AgentReachable bool                `json:"agent_reachable"`
@@ -238,16 +242,22 @@ func (m *Manager) probe(ctx context.Context, t target) NodeState {
 	}
 	if ns.AgentReachable {
 		ns.Via = "agent"
+		if t.inv != nil && !t.inv.Headless {
+			ns.Doctor = nil // same rule as the ssh path
+		}
+		// The agent has no drift check; run the extra command over ssh so
+		// agent nodes are not shown as drift-free without being checked.
+		if m.opts.SSHExtra != "" && m.opts.Transport != "agent" {
+			if res, _, err := m.probeSSH(ctx, m.sshTarget(t), t.peer.Self, false); err == nil {
+				ns.Extra, ns.ExtraChecked = res.Extra, true
+			}
+		}
 		return ns
 	}
 	if m.opts.Transport == "agent" || !t.peer.Online {
 		return ns
 	}
-	sshTarget := ns.Name
-	if t.inv == nil && t.peer.DNSName != "" {
-		sshTarget = t.peer.DNSName
-	}
-	res, lat, err := m.probeSSH(ctx, sshTarget, t.peer.Self, withDoctor)
+	res, lat, err := m.probeSSH(ctx, m.sshTarget(t), t.peer.Self, withDoctor)
 	if err != nil {
 		ns.AgentError = conciseErr(err)
 		return ns
@@ -255,8 +265,18 @@ func (m *Manager) probe(ctx context.Context, t target) NodeState {
 	ns.Via = "ssh"
 	ns.AgentError = ""
 	ns.LatencyMs = lat.Milliseconds()
-	ns.Snapshot, ns.Doctor, ns.Extra, ns.NoNoglass = res.Snapshot, res.Doctor, res.Extra, res.NoNoglass
+	ns.Snapshot, ns.Doctor, ns.Extra, ns.NoNoglass, ns.StatusErr = res.Snapshot, res.Doctor, res.Extra, res.NoNoglass, res.StatusErr
+	ns.ExtraChecked = m.opts.SSHExtra != ""
 	return ns
+}
+
+// sshTarget is how a node is reached over ssh: its inventory name (an ssh
+// alias), else its MagicDNS name.
+func (m *Manager) sshTarget(t target) string {
+	if t.inv == nil && t.peer.DNSName != "" {
+		return t.peer.DNSName
+	}
+	return t.peer.HostName
 }
 
 func (m *Manager) probePeer(ctx context.Context, p tailscale.Peer) NodeState {

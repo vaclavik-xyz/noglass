@@ -245,6 +245,8 @@ func printFleetTable(snap fleet.Snapshot) {
 			detail = fmt.Sprintf("%s • macOS %s • %.0fGB", st.Host.CPU, st.Host.MacOSVersion, st.Host.MemoryGB)
 		} else if n.NoNoglass && n.Via != "" {
 			detail = "noglass not installed"
+		} else if n.StatusErr {
+			detail = "noglass status failed"
 		}
 		if n.Doctor != nil {
 			doc = fmt.Sprintf("%dP/%dW/%dF", n.Doctor.Passed, n.Doctor.Warned, n.Doctor.Failed)
