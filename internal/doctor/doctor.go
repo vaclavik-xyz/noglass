@@ -3,8 +3,10 @@ package doctor
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/vaclavik-xyz/noglass/internal/battery"
+	"github.com/vaclavik-xyz/noglass/internal/battery/history"
 	"github.com/vaclavik-xyz/noglass/internal/execx"
 	"github.com/vaclavik-xyz/noglass/internal/power"
 	"github.com/vaclavik-xyz/noglass/internal/sysinfo"
@@ -47,6 +49,8 @@ type Snapshot struct {
 	Battery   battery.Info
 	Tailscale tailscale.Status
 	System    system.State
+	// BatteryTrend summarises the agent's daily battery log (nil = unreadable).
+	BatteryTrend *history.Trend
 	// ChargeLimitTarget is the profile's battery.charge_limit (0 = no profile
 	// target known; doctor then only judges the cap against the safe range).
 	ChargeLimitTarget int
@@ -54,7 +58,8 @@ type Snapshot struct {
 
 // Options carries profile expectations the live host is compared against.
 type Options struct {
-	ChargeLimitTarget int
+	ChargeLimitTarget  int
+	BatteryHistoryPath string // default history.DefaultPath
 }
 
 // Run collects live host telemetry and evaluates headless survivability.
@@ -68,6 +73,16 @@ func Run(ctx context.Context, r execx.Runner, opts Options) Report {
 		System:    system.Inspect(ctx, r),
 
 		ChargeLimitTarget: opts.ChargeLimitTarget,
+	}
+	if snap.Battery.Present {
+		path := opts.BatteryHistoryPath
+		if path == "" {
+			path = history.DefaultPath
+		}
+		if recs, err := history.Load(path); err == nil {
+			tr := history.ComputeTrend(recs, time.Now())
+			snap.BatteryTrend = &tr
+		}
 	}
 	return Evaluate(snap)
 }
@@ -167,6 +182,9 @@ func Evaluate(s Snapshot) Report {
 	// 4. Battery: SMC charge limit & cell health (MacBooks only)
 	if s.Battery.Present {
 		add(evaluateChargeLimit(s.Battery, s.ChargeLimitTarget))
+		if s.BatteryTrend != nil {
+			add(evaluateBatteryHistory(*s.BatteryTrend))
+		}
 
 		if s.Battery.HealthPercent > 0 && s.Battery.HealthPercent < 70 {
 			add(Check{
@@ -397,4 +415,24 @@ func dailySocNote(b battery.Info) string {
 		return ""
 	}
 	return fmt.Sprintf(", daily SoC %d-%d%%", b.DailyMinSoc, b.DailyMaxSoc)
+}
+
+// evaluateBatteryHistory warns when the agent is not writing the daily
+// battery log, without which battery ageing cannot be tracked.
+func evaluateBatteryHistory(t history.Trend) Check {
+	c := Check{ID: "battery.history", Category: "Battery"}
+	switch {
+	case t.Records == 0:
+		c.Status = Warn
+		c.Summary = "No battery history recorded; the noglass agent is not running here, so battery ageing is not tracked"
+		c.Fix = "sudo noglass agent install"
+	case t.Stale:
+		c.Status = Warn
+		c.Summary = fmt.Sprintf("Battery history is stale: newest snapshot is %.1f days old (%s); the noglass agent is not recording", t.AgeDays, t.LastDate)
+		c.Fix = "sudo launchctl print system/io.noglass.agent || sudo noglass agent install"
+	default:
+		c.Status = Pass
+		c.Summary = fmt.Sprintf("Battery history current (%d daily records, trend %s)", t.Records, t.Label)
+	}
+	return c
 }

@@ -24,7 +24,7 @@ func newBatteryHistoryCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			trend := history.ComputeTrend(recs)
+			trend := history.ComputeTrend(recs, time.Now())
 			if since != "" {
 				t, err := history.ParseSince(since, time.Now())
 				if err != nil {
@@ -74,6 +74,10 @@ func printBatteryHistory(path string, recs []history.Record, t history.Trend) {
 		fmt.Print(", since the last battery replacement")
 	}
 	fmt.Println("):")
+	if t.Stale {
+		fmt.Printf("  STALE   : newest snapshot is %.1f days old (%s); the noglass agent is not recording\n", t.AgeDays, t.LastDate)
+		fmt.Printf("            (sudo noglass agent install). Figures below describe %s, not today.\n", t.LastDate)
+	}
 	for _, w := range t.Windows {
 		if w.OK {
 			fmt.Printf("  %2d days : health %+.1f pp, capacity %+d mAh (%d records)\n", w.Days, w.HealthDelta, w.CapacityDeltaMah, w.Points)

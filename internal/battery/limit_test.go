@@ -2,6 +2,7 @@ package battery
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -244,5 +245,40 @@ func TestApplyLimitVerifiesReadBack(t *testing.T) {
 	msg, err := ApplyLimit(context.Background(), r, 70)
 	if err != nil || !strings.Contains(msg, "70% via batt (verified)") {
 		t.Fatalf("got msg=%q err=%v", msg, err)
+	}
+}
+
+func TestEffectiveLimitInJSON(t *testing.T) {
+	cases := []struct {
+		info  Info
+		src   LimitSource
+		label string
+	}{
+		{Info{Present: true, ChargeLimitPct: 70, LimiterBackend: "batt"}, SourceNoglass, "cap 70%"},
+		{Info{Present: true, OSChargeLimitPct: 80, OSChargeLimitReason: ReasonManualChargeLimit}, SourceMacOSChargeLimit, "cap 80% macOS"},
+		{Info{Present: true, OSChargeLimitPct: 80, OSChargeLimitReason: "optimizedBatteryCharging"}, SourceMacOSPolicy, "held 80% macOS"},
+		{Info{Present: true, ExternalConnected: true, Percent: 79, DailyMaxSoc: 78}, SourceObserved, "held 79%"},
+		{Info{Present: true, ExternalConnected: true, Percent: 100}, SourceNone, "no cap"},
+	}
+	for _, c := range cases {
+		b, err := json.Marshal(c.info)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out struct {
+			Percent        int         `json:"percent"`
+			EffectiveLimit LimitStatus `json:"effective_limit"`
+		}
+		if err := json.Unmarshal(b, &out); err != nil {
+			t.Fatal(err)
+		}
+		if out.EffectiveLimit.Source != c.src || out.EffectiveLimit.Label != c.label || out.Percent != c.info.Percent {
+			t.Errorf("%s: JSON effective_limit = %+v (raw %s)", c.label, out.EffectiveLimit, b)
+		}
+		// Round-trip: consumers decode Info and re-derive the same answer.
+		var back Info
+		if err := json.Unmarshal(b, &back); err != nil || back.EffectiveLimit() != c.info.EffectiveLimit() {
+			t.Errorf("%s: round-trip mismatch: %+v vs %+v (%v)", c.label, back.EffectiveLimit(), c.info.EffectiveLimit(), err)
+		}
 	}
 }

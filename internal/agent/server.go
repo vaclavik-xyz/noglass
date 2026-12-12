@@ -228,7 +228,7 @@ func (s *Server) collectSnapshotCached(ctx context.Context, maxAge time.Duration
 	}
 	if snap.Battery.Present {
 		if recs, err := history.Load(s.opts.BatteryHistoryPath); err == nil {
-			tr := history.ComputeTrend(recs)
+			tr := history.ComputeTrend(recs, time.Now())
 			snap.BatteryTrend = &tr
 		}
 	}
@@ -459,7 +459,7 @@ func (s *Server) handleBatteryHistory(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	trend := history.ComputeTrend(recs)
+	trend := history.ComputeTrend(recs, time.Now())
 	if q := r.URL.Query().Get("since"); q != "" {
 		t, err := history.ParseSince(q, time.Now())
 		if err != nil {

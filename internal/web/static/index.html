@@ -190,9 +190,9 @@ function renderCard(n) {
     const b = st.battery;
     const pw = st.power;
     const battText = b.present
-      ? `${b.percent}% (${b.power_source || 'unknown'}) • health ${b.health_percent || '?'}% (${b.cycle_count} cyc) • limit ${b.charge_limit_pct ? b.charge_limit_pct + '%' : 'NONE'}`
+      ? `${b.percent}% (${b.power_source || 'unknown'}) • health ${b.health_percent || '?'}% (${b.cycle_count} cyc) • limit ${b.effective_limit?.label || 'unknown'}`
       : 'Desktop Mac (no internal battery)';
-    const barCls = b.present && (b.power_source === 'Battery Power' ? (b.percent <= 20 ? 'fail' : 'warn') : (!b.charge_limit_pct ? 'warn' : ''));
+    const barCls = b.present && (b.power_source === 'Battery Power' ? (b.percent <= 20 ? 'fail' : 'warn') : (b.effective_limit?.source !== 'noglass' ? 'warn' : ''));
     const battBar = b.present ? `<div class="bar-wrap"><div class="bar ${barCls}" style="width:${Math.min(100, b.percent)}%"></div></div>` : '';
     const dispText = st.display?.helper_running
       ? (st.display.active ? `ACTIVE (${st.display.active.spec.width}x${st.display.active.spec.height})` : 'standby (gui-helper ready)')
@@ -208,7 +208,7 @@ function renderCard(n) {
         <div class="k">Uptime</div><div>${esc(h.uptime || '—')} (load ${esc(h.load_avg || '—')})</div>
         <div class="k">Power</div><div>sleep=${pw.ac?.sleep ?? '?'} autorestart=${pw.ac?.autorestart ?? '?'} caff=${pw.caffeinate_daemon_running}</div>
         <div class="k">Battery</div><div>${esc(battText)}${battBar}</div>
-        ${b.present && st.battery_trend ? `<div class="k">Battery age</div><div title="health change per 30 days from the daily battery log (noglass battery history)">${esc(st.battery_trend.label)}</div>` : ''}
+        ${b.present && st.battery_trend ? `<div class="k">Battery age</div><div title="${st.battery_trend.stale ? `newest snapshot ${esc(st.battery_trend.last_date)}; the agent is not recording` : 'health change per 30 days from the daily battery log (noglass battery history)'}"${st.battery_trend.stale ? ' style="color:var(--warn)"' : ''}>${esc(st.battery_trend.label)}</div>` : ''}
         <div class="k">UPS Mode</div><div>${esc(st.ups?.mode || 'disabled')}</div>
         <div class="k">VDisplay</div><div>${esc(dispText)}</div>
         <div class="k">Tart VMs</div><div>${esc(tartText)}</div>

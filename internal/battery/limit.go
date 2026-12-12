@@ -1,6 +1,9 @@
 package battery
 
-import "fmt"
+import (
+	"encoding/json"
+	"fmt"
+)
 
 // LimitSource says who (if anyone) is keeping the battery below 100%.
 type LimitSource string
@@ -27,15 +30,35 @@ const (
 const observedHoldMaxPct = 95
 
 // LimitStatus is the effective charge-limit state derived from real telemetry.
+// It is the single classification shared by doctor, status, fleet, the TUI
+// and the serve dashboard (which reads it as battery.effective_limit).
 type LimitStatus struct {
-	Source LimitSource
-	Pct    int    // cap (or observed holding level) in percent; 0 for SourceNone
-	Reason string // powerd policy reason for macOS sources
+	Source LimitSource `json:"source"`
+	Pct    int         `json:"pct,omitempty"`    // cap (or observed holding level); 0 for SourceNone
+	Reason string      `json:"reason,omitempty"` // powerd policy reason for macOS sources
+	Label  string      `json:"label"`            // Short(), for UIs that cannot call Go
 }
 
 // EffectiveLimit classifies who limits charging, preferring configured caps
 // (batt, then macOS policies) over what the gas gauge merely shows.
 func (i Info) EffectiveLimit() LimitStatus {
+	l := i.classifyLimit()
+	l.Label = l.Short()
+	return l
+}
+
+// MarshalJSON adds the derived effective_limit to every serialized Info
+// (status --json, the agent API, fleet and serve), so no consumer has to
+// re-derive it from the raw fields.
+func (i Info) MarshalJSON() ([]byte, error) {
+	type raw Info
+	return json.Marshal(struct {
+		raw
+		EffectiveLimit LimitStatus `json:"effective_limit"`
+	}{raw(i), i.EffectiveLimit()})
+}
+
+func (i Info) classifyLimit() LimitStatus {
 	switch {
 	case i.ChargeLimitPct > 0 && i.ChargeLimitPct < 100:
 		return LimitStatus{Source: SourceNoglass, Pct: i.ChargeLimitPct}
@@ -78,15 +101,19 @@ func (l LimitStatus) String() string {
 	return "NONE"
 }
 
-// Short is a compact label for fleet tables: "cap N%" only for a noglass cap.
+// Short is a compact label for fleet tables. "no cap" only when nothing
+// holds the battery; macOS sources are named so they are not mistaken for
+// a noglass cap.
 func (l LimitStatus) Short() string {
 	switch l.Source {
 	case SourceNoglass:
 		return fmt.Sprintf("cap %d%%", l.Pct)
 	case SourceMacOSChargeLimit:
-		return fmt.Sprintf("os-cap %d%%", l.Pct)
-	case SourceMacOSPolicy, SourceObserved:
+		return fmt.Sprintf("cap %d%% macOS", l.Pct)
+	case SourceMacOSPolicy:
+		return fmt.Sprintf("held %d%% macOS", l.Pct)
+	case SourceObserved:
 		return fmt.Sprintf("held %d%%", l.Pct)
 	}
-	return "no-cap"
+	return "no cap"
 }

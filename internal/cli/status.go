@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/vaclavik-xyz/noglass/internal/battery"
 	"github.com/vaclavik-xyz/noglass/internal/battery/history"
@@ -45,7 +46,7 @@ func newStatusCmd() *cobra.Command {
 			}
 			if payload.Battery.Present {
 				if recs, err := history.Load(history.DefaultPath); err == nil {
-					tr := history.ComputeTrend(recs)
+					tr := history.ComputeTrend(recs, time.Now())
 					payload.BatteryTrend = &tr
 				}
 			}

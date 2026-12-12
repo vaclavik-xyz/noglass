@@ -73,6 +73,12 @@ backend exists and none can be installed, `apply` finishes the other steps,
 lists the limit under `NOT APPLIED` and exits non-zero, so a profile with
 `charge_limit` never looks converged while the battery charges to 100%.
 
+**One classification.** `battery.Info.EffectiveLimit()` is the only place
+that decides who holds the battery. doctor uses it, and every serialized
+`battery` object carries it as `effective_limit`, so `status --json`, the
+agent API, `fleet`, the TUI and the `serve` dashboard render the same
+answer.
+
 **What doctor believes.** `battery.charge_limit` is judged from what the host
 actually does (`internal/battery/limit.go`), compared with the profile target
 (`doctor -f`, default `~/.config/noglass/profile.yaml`):
@@ -118,6 +124,9 @@ Apple does not document the units, observed as 0.1 °C, °C and hours).
   its length covered and one record per 3 days; otherwise it reports why
   instead of a number. A drop in cycle count or a change in design capacity
   marks a battery replacement, and the trend restarts from it.
+  When the newest record is older than 2 days, the trend is `stale`
+  (`stale 5d` everywhere it is shown) and doctor's `battery.history` check
+  warns that the agent is not recording; a missing log warns as well.
 - **Exposure:** `noglass battery history [--json] [--since 90d|YYYY-MM-DD]`,
   `GET /api/v1/battery/history?since=` on the agent, and `battery_trend` in
   `/api/v1/status` / `noglass status --json`. That gives `fleet` (agent or ssh)

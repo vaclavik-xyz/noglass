@@ -3,8 +3,10 @@ package doctor
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vaclavik-xyz/noglass/internal/battery"
+	"github.com/vaclavik-xyz/noglass/internal/battery/history"
 	"github.com/vaclavik-xyz/noglass/internal/power"
 	"github.com/vaclavik-xyz/noglass/internal/sysinfo"
 	"github.com/vaclavik-xyz/noglass/internal/system"
@@ -168,6 +170,46 @@ func TestChargeLimitCheckStates(t *testing.T) {
 	for _, ch := range rep.Checks {
 		if ch.ID == "battery.charge_limit" && ch.Status != Warn {
 			t.Fatalf("expected WARN via Evaluate, got %+v", ch)
+		}
+	}
+}
+
+func TestBatteryHistoryCheck(t *testing.T) {
+	day := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	var recs []history.Record
+	for i := 0; i < 3; i++ {
+		recs = append(recs, history.FromInfo(battery.Info{Present: true, DesignCapacityMah: 6249, MaxCapacityMah: 5560, HealthPercent: 89}, day.AddDate(0, 0, i)))
+	}
+	last := recs[2].Time
+	cases := []struct {
+		name string
+		tr   history.Trend
+		want Severity
+		sub  string
+	}{
+		{"no log", history.ComputeTrend(nil, last), Warn, "No battery history recorded"},
+		{"current", history.ComputeTrend(recs, last.Add(20*time.Hour)), Pass, "Battery history current (3 daily records"},
+		{"stale", history.ComputeTrend(recs, last.Add(5*24*time.Hour)), Warn, "stale: newest snapshot is 5.0 days old (2026-12-03)"},
+	}
+	for _, c := range cases {
+		tr := c.tr
+		rep := Evaluate(Snapshot{Battery: battery.Info{Present: true}, BatteryTrend: &tr})
+		var got *Check
+		for i := range rep.Checks {
+			if rep.Checks[i].ID == "battery.history" {
+				got = &rep.Checks[i]
+			}
+		}
+		if got == nil || got.Status != c.want || !strings.Contains(got.Summary, c.sub) {
+			t.Errorf("%s: got %+v, want %s containing %q", c.name, got, c.want, c.sub)
+		}
+	}
+
+	// Desktop Macs and unreadable logs produce no history check.
+	rep := Evaluate(Snapshot{Battery: battery.Info{Present: true}})
+	for _, ch := range rep.Checks {
+		if ch.ID == "battery.history" {
+			t.Fatalf("no trend, no check: %+v", ch)
 		}
 	}
 }
