@@ -7,7 +7,7 @@ Nodes install noglass with `go install github.com/vaclavik-xyz/noglass/cmd/nogla
 which resolves to the newest tag. Changes merged to `main` reach them only
 with the next tag.
 
-## [Unreleased]
+## [v0.3.2] — 2026-12-12
 
 ### Added
 - **Device identity and specs** for every node: marketing name ("MacBook Pro
@@ -84,5 +84,6 @@ changes on top:
 - Fleet drift check for agent nodes; a missing noglass is told apart from a
   failing one (#1).
 
+[v0.3.2]: https://github.com/vaclavik-xyz/noglass/releases/tag/v0.3.2
 [v0.3.1]: https://github.com/vaclavik-xyz/noglass/releases/tag/v0.3.1
 [v0.3.0]: https://github.com/vaclavik-xyz/noglass/releases/tag/v0.3.0
