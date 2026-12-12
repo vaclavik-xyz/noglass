@@ -25,7 +25,7 @@ with the next tag.
 ### Changed
 - The TUI `LOAD/RAM` column is now `LOAD`; RAM is part of the device label.
 
- — 2026-12-12
+## [v0.3.1] — 2026-12-12
 
 ### Fixed
 - The fleet TUI POWER column and the `serve` dashboard showed "no cap" /
