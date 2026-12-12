@@ -50,11 +50,50 @@
 | Area | Failure Mode on Vanilla macOS | How `noglass` Handles It |
 |---|---|---|
 | **Lid / Power** | MacBook sleeps when lid is closed or no display is attached; stays off after power cut. | `pmset -a sleep 0 disablesleep 1 disksleep 0 autorestart 1 womp 1` + `/Library/LaunchDaemons/io.noglass.caffeinate.plist`. |
-| **Battery Swelling** | 24/7 AC power at 100% degrades and swells Li-Ion cells within 1–2 years. | Enforces SMC charge cap (60–80%) via `ChargeController` (`batt` backend in v0.1, native IOKit SMC in v0.2) + tracks cycle count, health %, and temp. |
+| **Battery Swelling** | 24/7 AC power at 100% degrades and swells Li-Ion cells within 1–2 years. | Enforces SMC charge cap (recommended 60–70%, see [Battery charge limit](#battery-charge-limit)) via `ChargeController` (`batt` backend in v0.1, native IOKit SMC in v0.2) + tracks cycle count, health %, and temp. |
 | **Built-in UPS** | Power outage kills Mac mini instantly; MacBook can survive hours on battery. | Reads AC/battery state natively from `AppleSmartBattery`; v0.2 daemon triggers webhook on AC loss and graceful shutdown below threshold. |
 | **Tailscale Pre-Login** | GUI Tailscale app exits when no user is logged in; unreachable after reboot. | Audits and provisions open-source `tailscaled` as a system `LaunchDaemon` with `KeepAlive: true` and pre-auth key support. |
 | **FileVault Reboot Trap** | FileVault locks disk pre-boot, blocking `tailscaled`. | Detects macOS 26 (Tahoe) Apple Silicon native pre-boot SSH unlock support vs. older macOS; warns clearly and recommends `fdesetup authrestart` or Tahoe pre-boot SSH + LAN subnet router. |
 | **WindowServer Boundary** | `CGVirtualDisplay` fails inside root `LaunchDaemon`. | Explicitly separated into a user-session `gui-helper` (`LaunchAgent`) controlled over a Unix socket in v0.3. |
+
+## Battery charge limit
+
+**Why and how much.** Calendar ageing of a Li-ion cell is driven mainly by its
+state of charge and temperature, not by cycles, and a 24/7 node is plugged in
+all the time. Capping at 80% instead of 100% is the big win; 80→70% is still a
+noticeable gain; below ~60% the extra benefit is small while it eats the
+reserve the Smart UPS watchdog needs to ride out an outage and shut down
+cleanly. **Recommended range: 60–70%** (`base-slabtop` 70%, `homelab-ups` 60%).
+`battery.charge_limit` must stay above `ups_mode.warn_at_percent`.
+
+**Enforcement.** `apply` / `battery limit` drive the `batt` backend
+(`ChargeController`), then read the cap back from `batt status`; a cap that
+does not read back (e.g. the batt daemon is not running) is an error. When no
+backend exists and none can be installed, `apply` finishes the other steps,
+lists the limit under `NOT APPLIED` and exits non-zero, so a profile with
+`charge_limit` never looks converged while the battery charges to 100%.
+
+**What doctor believes.** `battery.charge_limit` is judged from what the host
+actually does (`internal/battery/limit.go`), compared with the profile target
+(`doctor -f`, default `~/.config/noglass/profile.yaml`):
+
+| Evidence | Source | Doctor |
+|---|---|---|
+| `batt status` upper limit < 100% | noglass | PASS at target (or ≤85% with no target), else WARN with both numbers |
+| powerd policy `manualChargeLimit` | macOS 26 built-in Charge Limit (System Settings → Battery → Charging, 80–100%) | PASS if it equals the target, else WARN with the number |
+| other active powerd policy | e.g. Optimized Battery Charging | WARN: temporary, still tops up to 100% |
+| on AC, not charging, SoC ≤95% and `DailyMaxSoc` ≤95% | observed, cause unknown | WARN with the observed level |
+| none of the above | — | FAIL |
+
+macOS stores its charge-control policies in
+`/Library/Preferences/com.apple.powerd.charging.plist` (world-readable): a
+binary plist whose `policies` blob is an NSKeyedArchiver array of
+`ChargeCtrlPolicy` objects with `soclimit` and `reason`, owned by
+`PowerUIAgent`. noglass decodes it without cgo (`internal/battery/bplist.go`)
+and ignores it when its `bootSessionUUID` differs from
+`sysctl kern.bootsessionuuid` (left over from a previous boot). The macOS
+Charge Limit cannot go below 80%, which is why profiles below that still need
+`batt`.
 
 ## Roadmap
 

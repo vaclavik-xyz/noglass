@@ -48,6 +48,18 @@ Starter profiles live in [`profiles/`](./profiles/):
 - `profiles/a2485-ci-node.yaml` — Tuned for 16" M1 Pro/Max nodes running CI/Tart/build workloads.
 - `profiles/homelab-ups.yaml` — Maximum battery longevity (60% cap + UPS thresholds).
 
+### Battery charge limit
+
+For a MacBook on AC 24/7, set `battery.charge_limit` to **60–70%**. 100→80% is
+the big gain against calendar ageing and swelling, 80→70% is still noticeable,
+and below ~60% you mostly lose reserve for the Smart UPS watchdog. noglass
+enforces the cap through [`batt`](https://github.com/charlie0129/batt)
+(`brew install batt && sudo brew services start batt`). Without it, `apply`
+reports the limit as `NOT APPLIED` and exits non-zero. `doctor` reads what
+actually holds the battery: a batt cap, the macOS 26 built-in Charge Limit
+(min. 80%, reported as WARN when it differs from the profile), or Optimized
+Battery Charging. Details are in [ARCHITECTURE.md](./ARCHITECTURE.md#battery-charge-limit).
+
 ## Architecture & Roadmap
 
 See [`ARCHITECTURE.md`](./ARCHITECTURE.md) for the full architecture (including v0.2 Tailscale fleet control plane / Smart UPS daemon and v0.3 on-demand `CGVirtualDisplay` + Tart VM orchestration + RP2040 Day-0 HID bootstrap).
