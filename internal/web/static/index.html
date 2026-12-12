@@ -208,6 +208,7 @@ function renderCard(n) {
         <div class="k">Uptime</div><div>${esc(h.uptime || '—')} (load ${esc(h.load_avg || '—')})</div>
         <div class="k">Power</div><div>sleep=${pw.ac?.sleep ?? '?'} autorestart=${pw.ac?.autorestart ?? '?'} caff=${pw.caffeinate_daemon_running}</div>
         <div class="k">Battery</div><div>${esc(battText)}${battBar}</div>
+        ${b.present && st.battery_trend ? `<div class="k">Battery age</div><div title="health change per 30 days from the daily battery log (noglass battery history)">${esc(st.battery_trend.label)}</div>` : ''}
         <div class="k">UPS Mode</div><div>${esc(st.ups?.mode || 'disabled')}</div>
         <div class="k">VDisplay</div><div>${esc(dispText)}</div>
         <div class="k">Tart VMs</div><div>${esc(tartText)}</div>

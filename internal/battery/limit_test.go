@@ -75,7 +75,8 @@ const neptunIOReg = `+-o AppleSmartBattery  <class AppleSmartBattery>
       "CycleCount" = 206
       "Temperature" = 2985
       "Voltage" = 12298
-      "BatteryData" = {"DailyMinSoc"=78,"PassedCharge"=0,"DailyMaxSoc"=78,"StateOfCharge"=78,"CycleCount"=206}
+      "NominalChargeCapacity" = 5712
+      "BatteryData" = {"DailyMinSoc"=78,"PassedCharge"=0,"DailyMaxSoc"=78,"StateOfCharge"=78,"Qmax"=(6316,6326,6300),"LifetimeData"={"Raw"=<03ea50>,"UpdateTime"=1797036293,"TemperatureSamples"=312936,"TotalOperatingTime"=19558,"AverageTemperature"=251,"MinimumTemperature"=10,"MaximumTemperature"=41},"CycleCount"=206}
     }
 `
 
@@ -146,6 +147,9 @@ func TestInspectNeptunMacOSChargeLimit(t *testing.T) {
 	}
 	if info.DailyMinSoc != 78 || info.DailyMaxSoc != 78 || info.CycleCount != 206 {
 		t.Fatalf("BatteryData daily SoC / nested keys: %+v", info)
+	}
+	if info.NominalCapacityMah != 5712 || info.LifetimeAvgTemperature != 251 || info.LifetimeMaxTemperature != 41 || info.LifetimeOperatingTime != 19558 {
+		t.Fatalf("NominalChargeCapacity / LifetimeData: %+v", info)
 	}
 	if info.ChargeLimitPct != 0 || info.LimiterBackend != "" {
 		t.Fatalf("batt is not installed, got %+v", info)

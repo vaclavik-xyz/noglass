@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/vaclavik-xyz/noglass/internal/battery"
+	"github.com/vaclavik-xyz/noglass/internal/battery/history"
 	"github.com/vaclavik-xyz/noglass/internal/execx"
 	"github.com/vaclavik-xyz/noglass/internal/power"
 	"github.com/vaclavik-xyz/noglass/internal/sysinfo"
@@ -20,6 +21,8 @@ type statusPayload struct {
 	Battery   battery.Info     `json:"battery"`
 	Tailscale tailscale.Status `json:"tailscale"`
 	System    system.State     `json:"system"`
+	// Same key as agent.NodeSnapshot so `fleet` over ssh gets the trend too.
+	BatteryTrend *history.Trend `json:"battery_trend,omitempty"`
 }
 
 func newStatusCmd() *cobra.Command {
@@ -39,6 +42,12 @@ func newStatusCmd() *cobra.Command {
 				Battery:   battery.Inspect(ctx, r),
 				Tailscale: tailscale.Inspect(ctx, r),
 				System:    system.Inspect(ctx, r),
+			}
+			if payload.Battery.Present {
+				if recs, err := history.Load(history.DefaultPath); err == nil {
+					tr := history.ComputeTrend(recs)
+					payload.BatteryTrend = &tr
+				}
 			}
 
 			if asJSON {
@@ -80,6 +89,9 @@ func printStatusTable(p statusPayload) {
 		fmt.Printf("Battery    : %d%% (%s) | health %.1f%% (%d cycles) | %.1f°C | %.1fW | limit: %s\n",
 			p.Battery.Percent, p.Battery.PowerSource, p.Battery.HealthPercent,
 			p.Battery.CycleCount, p.Battery.TempCelsius, p.Battery.PowerWatts, limitStr)
+		if p.BatteryTrend != nil {
+			fmt.Printf("Battery age: %s (noglass battery history)\n", p.BatteryTrend.Short())
+		}
 	} else {
 		fmt.Println("Battery    : none (desktop Mac / no internal battery)")
 	}

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/vaclavik-xyz/noglass/internal/battery"
+	"github.com/vaclavik-xyz/noglass/internal/battery/history"
 	"github.com/vaclavik-xyz/noglass/internal/config"
 	"github.com/vaclavik-xyz/noglass/internal/display"
 	"github.com/vaclavik-xyz/noglass/internal/doctor"
@@ -49,7 +50,8 @@ type Options struct {
 	UPSConfig           config.UPSConfig
 	GUISocketPath       string
 	MaxMacOSVMs         int
-	ChargeLimitTarget   int // profile battery.charge_limit doctor compares against (0 = none)
+	ChargeLimitTarget   int    // profile battery.charge_limit doctor compares against (0 = none)
+	BatteryHistoryPath  string // daily battery log (default history.DefaultPath)
 }
 
 // NodeSnapshot is the canonical telemetry payload returned by GET /api/v1/status.
@@ -64,6 +66,8 @@ type NodeSnapshot struct {
 	UPS       ups.Status           `json:"ups"`
 	Display   display.HelperStatus `json:"display"`
 	Tart      tart.Status          `json:"tart"`
+	// BatteryTrend summarises the daily battery log (MacBooks only).
+	BatteryTrend *history.Trend `json:"battery_trend,omitempty"`
 }
 
 // Server hosts the noglass node HTTP+SSE control API and Smart UPS watchdog.
@@ -111,6 +115,9 @@ func NewServer(opts Options, r execx.Runner, logger *slog.Logger) (*Server, erro
 	if opts.PollInterval <= 0 {
 		opts.PollInterval = 15 * time.Second
 	}
+	if opts.BatteryHistoryPath == "" {
+		opts.BatteryHistoryPath = history.DefaultPath
+	}
 	if opts.GUISocketPath == "" {
 		opts.GUISocketPath = display.DefaultSocketPath
 	}
@@ -148,6 +155,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/status", s.handleStatus)
 	mux.HandleFunc("GET /api/v1/doctor", s.handleDoctor)
 	mux.HandleFunc("GET /api/v1/events", s.handleEvents)
+	mux.HandleFunc("GET /api/v1/battery/history", s.handleBatteryHistory)
 	mux.HandleFunc("POST /api/v1/actions/battery-limit", s.requireActionAuth(s.handleBatteryLimit))
 	mux.HandleFunc("POST /api/v1/actions/reboot", s.requireActionAuth(s.handleReboot))
 	mux.HandleFunc("POST /api/v1/actions/display", s.requireActionAuth(s.handleDisplay))
@@ -160,6 +168,14 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) Run(ctx context.Context) error {
 	go s.watchdog.Run(ctx, s.opts.PollInterval)
 	go s.statusBroadcastLoop(ctx)
+	if !s.runner.DryRun() {
+		rec := &history.Recorder{
+			Path:    s.opts.BatteryHistoryPath,
+			Inspect: func(ctx context.Context) battery.Info { return battery.Inspect(ctx, s.runner) },
+			OnError: func(err error) { s.logger.Warn("battery history", "err", err) },
+		}
+		go rec.Run(ctx, time.Hour)
+	}
 
 	srv := &http.Server{
 		Addr:              s.opts.ListenAddr,
@@ -209,6 +225,12 @@ func (s *Server) collectSnapshotCached(ctx context.Context, maxAge time.Duration
 		UPS:       s.watchdog.Status(),
 		Display:   dispSt,
 		Tart:      tart.Inspect(ctx, s.runner),
+	}
+	if snap.Battery.Present {
+		if recs, err := history.Load(s.opts.BatteryHistoryPath); err == nil {
+			tr := history.ComputeTrend(recs)
+			snap.BatteryTrend = &tr
+		}
 	}
 
 	s.cacheMu.Lock()
@@ -427,6 +449,29 @@ func formatSSE(event string, payload any) ([]byte, error) {
 		return nil, err
 	}
 	return []byte(fmt.Sprintf("event: %s\ndata: %s\n\n", event, data)), nil
+}
+
+// handleBatteryHistory returns the daily battery log and its trend.
+// Optional ?since= accepts 90d, 12w, 720h or YYYY-MM-DD.
+func (s *Server) handleBatteryHistory(w http.ResponseWriter, r *http.Request) {
+	recs, err := history.Load(s.opts.BatteryHistoryPath)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	trend := history.ComputeTrend(recs)
+	if q := r.URL.Query().Get("since"); q != "" {
+		t, err := history.ParseSince(q, time.Now())
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		recs = history.Since(recs, t)
+	}
+	if recs == nil {
+		recs = []history.Record{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"records": recs, "trend": trend})
 }
 
 func (s *Server) handleBatteryLimit(w http.ResponseWriter, r *http.Request) {

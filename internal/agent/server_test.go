@@ -3,11 +3,16 @@ package agent
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/vaclavik-xyz/noglass/internal/battery"
+	"github.com/vaclavik-xyz/noglass/internal/battery/history"
 	"github.com/vaclavik-xyz/noglass/internal/config"
 	"github.com/vaclavik-xyz/noglass/internal/execx"
 )
@@ -110,5 +115,50 @@ func TestLaunchDaemonPlist(t *testing.T) {
 		if !strings.Contains(xml, want) {
 			t.Fatalf("plist missing %q:\n%s", want, xml)
 		}
+	}
+}
+
+func TestBatteryHistoryEndpoint(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "battery-history.jsonl")
+	day := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
+	for i := 0; i < 3; i++ {
+		info := battery.Info{Present: true, DesignCapacityMah: 6249, MaxCapacityMah: 5560, HealthPercent: 89, CycleCount: 200 + i}
+		if _, err := history.Append(path, history.FromInfo(info, day.AddDate(0, 0, i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv, err := NewServer(Options{Version: "test", Token: "t", BatteryHistoryPath: path}, execx.NewOSRunner(true), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+
+	get := func(url string) (int, map[string]json.RawMessage) {
+		req := httptest.NewRequest(http.MethodGet, url, nil)
+		req.RemoteAddr = "100.115.61.124:5000"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		var body map[string]json.RawMessage
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		return rec.Code, body
+	}
+
+	code, body := get("/api/v1/battery/history?since=2026-03-02")
+	if code != http.StatusOK {
+		t.Fatalf("status %d", code)
+	}
+	var recs []history.Record
+	var tr history.Trend
+	json.Unmarshal(body["records"], &recs)
+	json.Unmarshal(body["trend"], &tr)
+	if len(recs) != 2 || recs[0].Date != "2026-03-02" {
+		t.Fatalf("since filter: %+v", recs)
+	}
+	if tr.Records != 3 || tr.HealthPer30d != nil || tr.Label != "2d data" {
+		t.Fatalf("trend must cover the full log and admit too little data: %+v", tr)
+	}
+
+	if code, _ := get("/api/v1/battery/history?since=soon"); code != http.StatusBadRequest {
+		t.Fatalf("bad since: %d", code)
 	}
 }

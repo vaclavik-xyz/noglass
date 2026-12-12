@@ -38,6 +38,15 @@ type Info struct {
 	// battery is being held, whoever holds it.
 	DailyMinSoc int `json:"daily_min_soc,omitempty"`
 	DailyMaxSoc int `json:"daily_max_soc,omitempty"`
+	// NominalCapacityMah is the gas gauge's NominalChargeCapacity.
+	NominalCapacityMah int `json:"nominal_capacity_mah,omitempty"`
+	// Lifetime* come from BatteryData.LifetimeData and are kept raw because
+	// Apple does not document the units. On a MacBook Pro M4 (macOS 26.7)
+	// AverageTemperature=251 reads as 0.1 °C, MaximumTemperature=41 as °C and
+	// TotalOperatingTime=19558 as hours (about 2.2 years for a late-2024 Mac).
+	LifetimeAvgTemperature int `json:"lifetime_avg_temperature,omitempty"`
+	LifetimeMaxTemperature int `json:"lifetime_max_temperature,omitempty"`
+	LifetimeOperatingTime  int `json:"lifetime_operating_time,omitempty"`
 }
 
 // Inspect reads battery telemetry natively via `pmset -g batt` and `ioreg -rn AppleSmartBattery`,
@@ -72,6 +81,8 @@ var (
 	reIORegBool    = regexp.MustCompile(`^"([A-Za-z0-9_]+)"\s*=\s*(Yes|No)$`)
 	reAdapterWatts = regexp.MustCompile(`"Watts"\s*=\s*(\d+)`)
 	reDailySoc     = regexp.MustCompile(`"Daily(Min|Max)Soc"\s*=\s*(\d+)`)
+	reLifetimeData = regexp.MustCompile(`"LifetimeData"\s*=\s*\{([^{}]*)\}`)
+	reLifetimeKey  = regexp.MustCompile(`"(AverageTemperature|MaximumTemperature|TotalOperatingTime)"\s*=\s*(\d+)`)
 )
 
 func parsePMSetBatt(out string, info *Info) {
@@ -132,6 +143,19 @@ func parseIORegBattery(out string, info *Info) {
 					info.DailyMaxSoc = v
 				}
 			}
+			if m := reLifetimeData.FindStringSubmatch(trim); len(m) == 2 {
+				for _, kv := range reLifetimeKey.FindAllStringSubmatch(m[1], -1) {
+					v, _ := strconv.Atoi(kv[2])
+					switch kv[1] {
+					case "AverageTemperature":
+						info.LifetimeAvgTemperature = v
+					case "MaximumTemperature":
+						info.LifetimeMaxTemperature = v
+					case "TotalOperatingTime":
+						info.LifetimeOperatingTime = v
+					}
+				}
+			}
 			continue
 		}
 		// Anchored ^...$ regex skips nested inline dictionaries like BatteryData={...}
@@ -177,6 +201,7 @@ func parseIORegBattery(out string, info *Info) {
 	info.CycleCount = int(ints["CycleCount"])
 	info.DesignCapacityMah = int(designCap)
 	info.MaxCapacityMah = int(rawMax)
+	info.NominalCapacityMah = int(ints["NominalChargeCapacity"])
 	if designCap > 0 && rawMax > 0 {
 		health := (float64(rawMax) / float64(designCap)) * 100.0
 		if health > 100 {

@@ -95,6 +95,34 @@ and ignores it when its `bootSessionUUID` differs from
 Charge Limit cannot go below 80%, which is why profiles below that still need
 `batt`.
 
+## Battery history
+
+macOS keeps `pmset -g log` for only about a week, so ageing over months is
+invisible without our own log. The agent (`internal/battery/history`) writes
+one snapshot per host-local day, at start when today's record is missing and
+then re-checks hourly. A same-day restart doesn't add a second record. Each
+snapshot holds health %, max/design/nominal capacity (mAh), cycles,
+temperature, SoC, DailyMin/MaxSoc, charging/AC state, adapter W and raw
+`LifetimeData` (AverageTemperature, MaximumTemperature, TotalOperatingTime;
+Apple does not document the units, observed as 0.1 °C, °C and hours).
+
+- **Storage:** append-only JSON Lines at
+  `/Library/Application Support/noglass/battery-history.jsonl` (0644, so
+  `noglass battery history`/`status` need no sudo). JSONL over SQLite: ~400
+  B/day (<2 MB per decade), no cgo or dependency, one `write` per day, a line
+  torn by a power cut is skipped on read, and it is readable with `jq`.
+  Records older than 10 years are pruned on append. Nothing leaves the host
+  except through the authenticated agent API.
+- **Trend:** least-squares slope of health and max capacity over the last 30
+  and 90 days, plus cycles/day over the last 90 days. A window needs ≥70% of
+  its length covered and one record per 3 days; otherwise it reports why
+  instead of a number. A drop in cycle count or a change in design capacity
+  marks a battery replacement, and the trend restarts from it.
+- **Exposure:** `noglass battery history [--json] [--since 90d|YYYY-MM-DD]`,
+  `GET /api/v1/battery/history?since=` on the agent, and `battery_trend` in
+  `/api/v1/status` / `noglass status --json`. That gives `fleet` (agent or ssh)
+  and `serve` a "BATT AGE" column (`-0.4%/30d`).
+
 ## Roadmap
 
 ### v0.1 (Current) — Bare-Metal Core, Doctor & SSH Bootstrap
@@ -107,7 +135,7 @@ Charge Limit cannot go below 80%, which is why profiles below that still need
 - [x] `noglass bootstrap user@host -f <profile.yaml>` (remote SSH provisioning from your main Mac)
 
 ### v0.2 (Current) — Persistent Node Agent, Smart UPS & Fleet Control Plane
-- [x] `noglass agent run|install|uninstall` (`LaunchDaemon`) exposing Tailscale-restricted HTTP+SSE API (`/healthz`, `/api/v1/status`, `/api/v1/doctor`, `/api/v1/events`, remote battery limit & reboot/`fdesetup authrestart`)
+- [x] `noglass agent run|install|uninstall` (`LaunchDaemon`) exposing Tailscale-restricted HTTP+SSE API (`/healthz`, `/api/v1/status`, `/api/v1/doctor`, `/api/v1/events`, `/api/v1/battery/history`, remote battery limit & reboot/`fdesetup authrestart`)
 - [x] Real-time Smart UPS watchdog (`internal/ups`: AC-loss detection, Discord/generic webhook alerts, automatic graceful shutdown below threshold)
 - [x] Tailscale tailnet peer discovery & concurrent fleet client (`internal/fleet`)
 - [x] `noglass fleet` / `noglass top` Bubble Tea TUI + `--once` / `--json` + remote `fleet doctor|limit|reboot`
