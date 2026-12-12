@@ -15,7 +15,12 @@ import (
 const (
 	SystemDaemonPlist   = "/Library/LaunchDaemons/com.tailscale.tailscaled.plist"
 	HomebrewDaemonPlist = "/Library/LaunchDaemons/homebrew.mxcl.tailscale.plist"
-	GUIAppPath          = "/Applications/Tailscale.app"
+	// BrewServiceDaemonPlist is what `sudo brew services start tailscale`
+	// writes on current Homebrew (the label moved from homebrew.mxcl.* to
+	// sh.brew.*). Missing it made doctor warn and apply install a second,
+	// conflicting tailscaled via install-system-daemon.
+	BrewServiceDaemonPlist = "/Library/LaunchDaemons/sh.brew.tailscale.plist"
+	GUIAppPath             = "/Applications/Tailscale.app"
 )
 
 // Status summarizes the local Tailscale installation and daemon readiness.
@@ -55,7 +60,7 @@ func Inspect(ctx context.Context, r execx.Runner) Status {
 		st.GUIAppPresent = true
 	}
 
-	for _, plist := range []string{SystemDaemonPlist, HomebrewDaemonPlist} {
+	for _, plist := range []string{SystemDaemonPlist, BrewServiceDaemonPlist, HomebrewDaemonPlist} {
 		if raw, err := r.ReadFile(plist); err == nil {
 			st.SystemDaemon = true
 			st.DaemonPlistPath = plist
