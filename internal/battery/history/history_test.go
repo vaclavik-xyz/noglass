@@ -120,7 +120,7 @@ func series(days int, healthPerDay float64, cyclesPerDay float64) []Record {
 }
 
 func TestTrendInsufficientData(t *testing.T) {
-	tr := ComputeTrend(nil)
+	tr := ComputeTrend(nil, day0)
 	if tr.HealthPer30d != nil || tr.CyclesPerDay != nil || tr.Short() != "no data" {
 		t.Fatalf("empty history must not report numbers: %+v", tr)
 	}
@@ -130,7 +130,7 @@ func TestTrendInsufficientData(t *testing.T) {
 		}
 	}
 
-	tr = ComputeTrend(series(5, -0.1, 0.5))
+	tr = trendNow(series(5, -0.1, 0.5))
 	if tr.HealthPer30d != nil || tr.Windows[0].OK || !strings.Contains(tr.Windows[0].Reason, "need ≥21 days") {
 		t.Fatalf("5 days must not yield a 30-day trend: %+v", tr)
 	}
@@ -148,7 +148,7 @@ func TestTrendInsufficientData(t *testing.T) {
 			sparse = append(sparse, r)
 		}
 	}
-	tr = ComputeTrend(sparse)
+	tr = trendNow(sparse)
 	if tr.Windows[0].OK || !strings.Contains(tr.Windows[0].Reason, "daily records") {
 		t.Fatalf("sparse window must be rejected: %+v", tr.Windows[0])
 	}
@@ -156,7 +156,7 @@ func TestTrendInsufficientData(t *testing.T) {
 
 func TestTrendFitsWindows(t *testing.T) {
 	// 0.02 pp/day health loss, 0.5 cycles/day, 120 days of data.
-	tr := ComputeTrend(series(120, -0.02, 0.5))
+	tr := trendNow(series(120, -0.02, 0.5))
 	w30, w90 := tr.Windows[0], tr.Windows[1]
 	if !w30.OK || !w90.OK {
 		t.Fatalf("expected both windows usable: %+v", tr.Windows)
@@ -175,7 +175,7 @@ func TestTrendFitsWindows(t *testing.T) {
 	}
 
 	// 40 days: 30-day window usable, 90-day not; per-30d falls back to 30d.
-	tr = ComputeTrend(series(40, -0.02, 0.5))
+	tr = trendNow(series(40, -0.02, 0.5))
 	if !tr.Windows[0].OK || tr.Windows[1].OK || tr.HealthPer30d == nil || *tr.HealthPer30d != -0.6 {
 		t.Fatalf("40 days: %+v", tr)
 	}
@@ -187,7 +187,7 @@ func TestTrendIgnoresDataBeforeBatterySwap(t *testing.T) {
 		recs[i].CycleCount = i - 50
 		recs[i].HealthPercent = 100
 	}
-	tr := ComputeTrend(recs)
+	tr := trendNow(recs)
 	if !tr.BatterySwapped || tr.Records != 10 || tr.HealthPer30d != nil {
 		t.Fatalf("expected trend restarted after swap: %+v", tr)
 	}
@@ -208,5 +208,33 @@ func TestParseSince(t *testing.T) {
 	}
 	if _, err := ParseSince("yesterday", now); err == nil {
 		t.Error("expected error")
+	}
+}
+
+// trendNow evaluates a trend right after its newest record (fresh log).
+func trendNow(recs []Record) Trend {
+	return ComputeTrend(recs, recs[len(recs)-1].Time.Add(time.Hour))
+}
+
+func TestTrendStale(t *testing.T) {
+	recs := series(120, -0.02, 0.5)
+	last := recs[len(recs)-1].Time
+
+	fresh := ComputeTrend(recs, last.Add(47*time.Hour))
+	if fresh.Stale || fresh.Label != "-0.6%/30d" {
+		t.Fatalf("a record under 2 days old is current: %+v", fresh)
+	}
+
+	stale := ComputeTrend(recs, last.Add(5*24*time.Hour+3*time.Hour))
+	if !stale.Stale || stale.AgeDays != 5.1 || stale.Label != "stale 5d" || stale.Short() != "stale 5d" {
+		t.Fatalf("expected stale 5d, got stale=%v age=%.1f label=%q", stale.Stale, stale.AgeDays, stale.Label)
+	}
+	// The fitted numbers stay available for inspection, labelled as of LastDate.
+	if stale.HealthPer30d == nil || stale.LastDate != recs[len(recs)-1].Date {
+		t.Fatalf("stale trend keeps its history: %+v", stale)
+	}
+
+	if tr := ComputeTrend(nil, last.Add(30*24*time.Hour)); tr.Stale || tr.Label != "no data" {
+		t.Fatalf("an empty log is 'no data', not stale: %+v", tr)
 	}
 }

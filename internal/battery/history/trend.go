@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"time"
 )
 
 // Windows the trend is reported for, in days.
@@ -44,16 +45,36 @@ type Trend struct {
 	HealthPer30d *float64 `json:"health_per_30d,omitempty"`
 	// BatterySwapped is set when cycles or design capacity dropped, i.e. the
 	// pack was replaced; the trend then only uses records after the swap.
-	BatterySwapped bool `json:"battery_swapped,omitempty"`
+	BatterySwapped bool      `json:"battery_swapped,omitempty"`
+	last           time.Time // newest record used, for the age check
+	// AgeDays is how old the latest record was at evaluation time. Stale is
+	// set beyond StaleAfter: the agent stopped recording (not running, host
+	// off), so the trend describes LastDate, not today.
+	AgeDays float64 `json:"age_days,omitempty"`
+	Stale   bool    `json:"stale,omitempty"`
 	// Label is Short() precomputed for the web dashboard.
 	Label string `json:"label"`
 }
 
+// StaleAfter is how old the newest record may get before the log counts as
+// no longer being written. The recorder writes daily, so two days leave room
+// for one missed day (reboot over midnight, a day powered off).
+const StaleAfter = 48 * time.Hour
+
 // ComputeTrend fits health and capacity over the 30/90-day windows ending at
-// the latest record. It never extrapolates: a window without enough data is
-// reported as not OK with the reason.
-func ComputeTrend(recs []Record) Trend {
+// the latest record and flags the result stale when that record is older
+// than StaleAfter at now. It never extrapolates: a window without enough data
+// is reported as not OK with the reason.
+func ComputeTrend(recs []Record, now time.Time) Trend {
 	t := computeTrend(recs)
+	if t.Records > 0 {
+		age := now.Sub(t.last)
+		if age < 0 {
+			age = 0
+		}
+		t.AgeDays = round1(days(age.Hours()))
+		t.Stale = age > StaleAfter
+	}
 	t.Label = t.Short()
 	return t
 }
@@ -73,6 +94,7 @@ func computeTrend(recs []Record) Trend {
 		return t
 	}
 	first, last := recs[0], recs[len(recs)-1]
+	t.last = last.Time
 	t.FirstDate, t.LastDate = first.Date, last.Date
 	t.SpanDays = days(last.Time.Sub(first.Time).Hours())
 
@@ -161,8 +183,12 @@ func days(hours float64) float64 { return hours / 24 }
 
 func round1(v float64) float64 { return math.Round(v*10) / 10 }
 
-// Short is a compact label for fleet tables, e.g. "-0.4%/30d" or "4d data".
+// Short is a compact label for fleet tables, e.g. "-0.4%/30d", "4d data" or
+// "stale 5d" (a stale trend is never shown as if it were current).
 func (t Trend) Short() string {
+	if t.Stale {
+		return fmt.Sprintf("stale %.0fd", math.Floor(t.AgeDays))
+	}
 	if t.HealthPer30d != nil {
 		return fmt.Sprintf("%+.1f%%/30d", *t.HealthPer30d)
 	}

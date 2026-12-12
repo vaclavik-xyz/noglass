@@ -7,6 +7,22 @@ Nodes install noglass with `go install github.com/vaclavik-xyz/noglass/cmd/nogla
 which resolves to the newest tag. Changes merged to `main` reach them only
 with the next tag.
 
+## [v0.3.1] — 2026-12-12
+
+### Fixed
+- The fleet TUI POWER column and the `serve` dashboard showed "no cap" /
+  "NONE" when the macOS built-in Charge Limit held the battery. Every JSON
+  `battery` object now carries `effective_limit` (`source`, `pct`, `label`)
+  from the same classification doctor uses. The TUI, the `fleet` table and the
+  dashboard render it: `cap 70%` (noglass/batt), `cap 80% macOS`,
+  `held 80% macOS` (temporary macOS policy), `held 80%` (observed), and
+  `no cap` only when nothing holds the battery.
+- The battery trend no longer passes for current when the agent stopped
+  recording. When the newest snapshot is older than 2 days, the trend is
+  marked `stale` with `age_days` and labelled `stale 5d` in `battery history`,
+  `battery_trend`, `BATT AGE` and the dashboard. doctor adds a
+  `battery.history` check: WARN when the log is missing or stale.
+
 ## [v0.3.0] — 2026-12-12
 
 First tagged release. It covers the initial v0.3 toolkit (`apply`, `doctor`,
@@ -50,4 +66,5 @@ changes on top:
 - Fleet drift check for agent nodes; a missing noglass is told apart from a
   failing one (#1).
 
+[v0.3.1]: https://github.com/vaclavik-xyz/noglass/releases/tag/v0.3.1
 [v0.3.0]: https://github.com/vaclavik-xyz/noglass/releases/tag/v0.3.0

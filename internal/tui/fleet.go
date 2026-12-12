@@ -9,6 +9,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/vaclavik-xyz/noglass/internal/battery"
 	"github.com/vaclavik-xyz/noglass/internal/battery/history"
 	"github.com/vaclavik-xyz/noglass/internal/doctor"
 	"github.com/vaclavik-xyz/noglass/internal/fleet"
@@ -188,8 +189,8 @@ func (m model) View() string {
 			b.WriteString(dimStyle.Render("No nodes found.") + "\n")
 		}
 	} else {
-		b.WriteString(dimStyle.Render(fmt.Sprintf("    %-16s %-8s %-11s %-17s %-10s %-12s %-9s %s",
-			"NODE", "ROLE", "LINK", "POWER", "BATT AGE", "LOAD/RAM", "DOCTOR", "DRIFT")) + "\n")
+		b.WriteString(dimStyle.Render(fmt.Sprintf("    %-16s %-8s %-11s %-*s %-10s %-12s %-9s %s",
+			"NODE", "ROLE", "LINK", powerW, "POWER", "BATT AGE", "LOAD/RAM", "DOCTOR", "DRIFT")) + "\n")
 		for i, n := range m.snap.Nodes {
 			row := formatNodeRow(n)
 			if i == m.cursor {
@@ -280,6 +281,9 @@ func fmtLatency(ms int64) string {
 
 func pad(s string, w int) string { return fmt.Sprintf("%-*s", w, truncate(s, w)) }
 
+// powerW fits the longest POWER cell, e.g. "AC 100% held 80% macOS".
+const powerW = 22
+
 func formatNodeRow(n fleet.NodeState) string {
 	name := pad(n.Name, 16)
 	role := dimStyle.Render(pad(n.Role, 8))
@@ -296,7 +300,7 @@ func formatNodeRow(n fleet.NodeState) string {
 		link = failStyle.Render(pad("unreachable", 11))
 	}
 
-	power, age, load, doc := pad("—", 17), pad("—", 10), pad("—", 12), pad("—", 9)
+	power, age, load, doc := pad("—", powerW), pad("—", 10), pad("—", 12), pad("—", 9)
 	if st := n.Snapshot; st != nil {
 		if tr := st.BatteryTrend; tr != nil && st.Battery.Present {
 			if tr.HealthPer30d != nil {
@@ -307,16 +311,15 @@ func formatNodeRow(n fleet.NodeState) string {
 		}
 		switch {
 		case !st.Battery.Present:
-			power = pad("desktop", 17)
+			power = pad("desktop", powerW)
 		case st.Battery.PowerSource == "Battery Power":
-			power = warnStyle.Render(pad(fmt.Sprintf("BATTERY %d%%", st.Battery.Percent), 17))
+			power = warnStyle.Render(pad(fmt.Sprintf("BATTERY %d%%", st.Battery.Percent), powerW))
 		default:
-			cap := "no cap"
-			if st.Battery.ChargeLimitPct > 0 {
-				cap = fmt.Sprintf("cap %d%%", st.Battery.ChargeLimitPct)
-			}
-			txt := pad(fmt.Sprintf("AC %d%% %s", st.Battery.Percent, cap), 17)
-			if st.Battery.ChargeLimitPct == 0 && n.Headless {
+			lim := st.Battery.EffectiveLimit()
+			txt := pad(fmt.Sprintf("AC %d%% %s", st.Battery.Percent, lim.Short()), powerW)
+			// Only a noglass cap is under our control; anything else is
+			// worth a look on a 24/7 node (doctor WARN/FAIL).
+			if lim.Source != battery.SourceNoglass && n.Headless {
 				power = warnStyle.Render(txt)
 			} else {
 				power = txt
@@ -328,9 +331,9 @@ func formatNodeRow(n fleet.NodeState) string {
 		}
 		load = pad(fmt.Sprintf("%s / %.0fG", load1, st.Host.MemoryGB), 12)
 	} else if n.NoNoglass && n.Via != "" {
-		power = dimStyle.Render(pad("no noglass", 17))
+		power = dimStyle.Render(pad("no noglass", powerW))
 	} else if n.StatusErr {
-		power = failStyle.Render(pad("status failed", 17))
+		power = failStyle.Render(pad("status failed", powerW))
 	}
 	if d := n.Doctor; d != nil {
 		switch {

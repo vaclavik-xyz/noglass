@@ -120,7 +120,8 @@ func TestLaunchDaemonPlist(t *testing.T) {
 
 func TestBatteryHistoryEndpoint(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "battery-history.jsonl")
-	day := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
+	// Ends yesterday so the log counts as current (not stale) at test time.
+	day := time.Now().AddDate(0, 0, -3)
 	for i := 0; i < 3; i++ {
 		info := battery.Info{Present: true, DesignCapacityMah: 6249, MaxCapacityMah: 5560, HealthPercent: 89, CycleCount: 200 + i}
 		if _, err := history.Append(path, history.FromInfo(info, day.AddDate(0, 0, i))); err != nil {
@@ -143,7 +144,8 @@ func TestBatteryHistoryEndpoint(t *testing.T) {
 		return rec.Code, body
 	}
 
-	code, body := get("/api/v1/battery/history?since=2026-03-02")
+	second := day.AddDate(0, 0, 1).Format(time.DateOnly)
+	code, body := get("/api/v1/battery/history?since=" + second)
 	if code != http.StatusOK {
 		t.Fatalf("status %d", code)
 	}
@@ -151,10 +153,10 @@ func TestBatteryHistoryEndpoint(t *testing.T) {
 	var tr history.Trend
 	json.Unmarshal(body["records"], &recs)
 	json.Unmarshal(body["trend"], &tr)
-	if len(recs) != 2 || recs[0].Date != "2026-03-02" {
+	if len(recs) != 2 || recs[0].Date != second {
 		t.Fatalf("since filter: %+v", recs)
 	}
-	if tr.Records != 3 || tr.HealthPer30d != nil || tr.Label != "2d data" {
+	if tr.Records != 3 || tr.HealthPer30d != nil || tr.Stale || tr.Label != "2d data" {
 		t.Fatalf("trend must cover the full log and admit too little data: %+v", tr)
 	}
 

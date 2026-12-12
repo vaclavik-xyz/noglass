@@ -222,7 +222,7 @@ func printFleetTable(snap fleet.Snapshot) {
 	fmt.Printf("noglass fleet — %d node(s) (%d online, %d agent ready, %d on battery, %d doctor FAIL)\n",
 		snap.Summary.Total, snap.Summary.Online, snap.Summary.AgentReady, snap.Summary.OnBattery, snap.Summary.FailingChecks)
 	fmt.Println("──────────────────────────────────────────────────────────────────────────────────────────")
-	fmt.Printf("%-18s %-8s %-15s %-12s %-18s %-10s %-10s %s\n", "NODE", "ROLE", "TAILSCALE IP", "STATE", "BATTERY", "BATT AGE", "DOCTOR", "DETAIL")
+	fmt.Printf("%-18s %-8s %-15s %-12s %-21s %-10s %-10s %s\n", "NODE", "ROLE", "TAILSCALE IP", "STATE", "BATTERY", "BATT AGE", "DOCTOR", "DETAIL")
 	for _, n := range snap.Nodes {
 		state := "offline"
 		switch {
@@ -257,7 +257,7 @@ func printFleetTable(snap fleet.Snapshot) {
 		if role == "" {
 			role = "—"
 		}
-		fmt.Printf("%-18s %-8s %-15s %-12s %-18s %-10s %-10s %s\n", n.Name, role, n.Peer.IPv4, state, batt, age, doc, detail)
+		fmt.Printf("%-18s %-8s %-15s %-12s %-21s %-10s %-10s %s\n", n.Name, role, n.Peer.IPv4, state, batt, age, doc, detail)
 		for _, e := range n.Extra {
 			fmt.Printf("%18s   %s\n", "", e)
 		}
