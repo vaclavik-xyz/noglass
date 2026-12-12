@@ -3,6 +3,7 @@ package system
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/vaclavik-xyz/noglass/internal/execx"
 )
@@ -49,9 +50,16 @@ func screenSharingEnabled(printDisabled string) bool {
 		strings.Contains(printDisabled, `"com.apple.screensharing" => false`)
 }
 
+// tccQueryTimeout bounds the TCC.db read. Without Full Disk Access sqlite3
+// does not always fail fast: on some hosts it blocks indefinitely, which would
+// otherwise stall doctor (and fleet check) for the full runner timeout.
+const tccQueryTimeout = 5 * time.Second
+
 // inspectScreenSharingTCC reads the agent's grants from the system TCC
 // database. Both are TCCUnknown when the database cannot be read.
 func inspectScreenSharingTCC(ctx context.Context, r execx.Runner) (capture, control string) {
+	ctx, cancel := context.WithTimeout(ctx, tccQueryTimeout)
+	defer cancel()
 	query := "select service, auth_value from access where client='" + ScreenSharingAgentClient +
 		"' and service in ('kTCCServiceScreenCapture','kTCCServicePostEvent');"
 	res, err := r.Run(ctx, "sqlite3", "-readonly", SystemTCCDB, query)
