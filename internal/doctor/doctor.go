@@ -294,7 +294,39 @@ func Evaluate(s Snapshot) Report {
 		})
 	}
 
-	// 8. Disk SMART & free space (crucial for salvaged MacBooks)
+	// 8. Screen Sharing TCC grants. Only checked when Screen Sharing is
+	// enabled: launchctl/kickstart can turn the daemon on but cannot grant the
+	// agent Screen Recording + Accessibility (macOS 12.1+, SIP protects
+	// TCC.db), so viewers log in and are then told sharing is disabled.
+	if ss := s.System.ScreenSharing; ss.Enabled {
+		switch {
+		case ss.Capture == system.TCCGranted && ss.Control == system.TCCGranted:
+			add(Check{
+				ID:       "remote.screen_sharing",
+				Category: "Remote",
+				Status:   Pass,
+				Summary:  "Screen Sharing enabled and its agent has Screen Recording + Accessibility grants",
+			})
+		case ss.Capture == system.TCCUnknown || ss.Control == system.TCCUnknown:
+			add(Check{
+				ID:       "remote.screen_sharing",
+				Category: "Remote",
+				Status:   Warn,
+				Summary:  "Screen Sharing enabled, but its TCC grants could not be read (system TCC.db needs Full Disk Access)",
+				Fix:      "Run noglass doctor over SSH with Remote Login's \"Allow full disk access for remote users\" on",
+			})
+		default:
+			add(Check{
+				ID:       "remote.screen_sharing",
+				Category: "Remote",
+				Status:   Fail,
+				Summary:  "Screen Sharing enabled, but its agent lacks Screen Recording/Accessibility grants; viewers log in and then get \"Screen Sharing is disabled\"",
+				Fix:      "Once at a console (HDMI display + keyboard): System Settings > General > Sharing > turn Remote Management (or Screen Sharing) off and on, allow Observe + Control. Cannot be fixed over SSH: macOS 12.1+ ignores kickstart for this and SIP blocks TCC.db writes.",
+			})
+		}
+	}
+
+	// 9. Disk SMART & free space (crucial for salvaged MacBooks)
 	switch {
 	case s.Host.Disk.SMARTStatus == "Failing":
 		add(Check{

@@ -26,6 +26,8 @@ type State struct {
 	SSHDropInPresent   bool `json:"ssh_dropin_present"`
 	XcodeCLTPresent    bool `json:"xcode_clt_present"`
 	SpotlightDisabled  bool `json:"spotlight_disabled"`
+
+	ScreenSharing ScreenSharingState `json:"screen_sharing"`
 }
 
 // Inspect checks SSH, drop-in hardening, Xcode CLT, and Spotlight state.
@@ -37,6 +39,10 @@ func Inspect(ctx context.Context, r execx.Runner) State {
 			strings.Contains(res.Stdout, `"com.openssh.sshd" => false`) {
 			st.RemoteLoginEnabled = true
 		}
+		st.ScreenSharing.Enabled = screenSharingEnabled(res.Stdout)
+	}
+	if st.ScreenSharing.Enabled {
+		st.ScreenSharing.Capture, st.ScreenSharing.Control = inspectScreenSharingTCC(ctx, r)
 	}
 	if !st.RemoteLoginEnabled {
 		if res, err := r.Run(ctx, "launchctl", "print", "system/com.openssh.sshd"); err == nil && strings.Contains(res.Stdout, "com.openssh.sshd") {

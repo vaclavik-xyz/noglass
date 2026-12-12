@@ -213,3 +213,34 @@ func TestBatteryHistoryCheck(t *testing.T) {
 		}
 	}
 }
+
+func TestScreenSharingTCCCheck(t *testing.T) {
+	status := func(ss system.ScreenSharingState) (Severity, bool) {
+		rep := Evaluate(Snapshot{System: system.State{ScreenSharing: ss}})
+		for _, c := range rep.Checks {
+			if c.ID == "remote.screen_sharing" {
+				return c.Status, true
+			}
+		}
+		return "", false
+	}
+
+	if _, found := status(system.ScreenSharingState{Enabled: false}); found {
+		t.Fatal("disabled Screen Sharing should not produce a check")
+	}
+	cases := []struct {
+		capture, control string
+		want             Severity
+	}{
+		{system.TCCGranted, system.TCCGranted, Pass},
+		{system.TCCMissing, system.TCCMissing, Fail},
+		{system.TCCGranted, system.TCCMissing, Fail},
+		{system.TCCUnknown, system.TCCUnknown, Warn},
+	}
+	for _, tc := range cases {
+		got, found := status(system.ScreenSharingState{Enabled: true, Capture: tc.capture, Control: tc.control})
+		if !found || got != tc.want {
+			t.Fatalf("capture=%s control=%s: want %s, got %q (found=%v)", tc.capture, tc.control, tc.want, got, found)
+		}
+	}
+}
