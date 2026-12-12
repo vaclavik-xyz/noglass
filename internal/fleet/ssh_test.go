@@ -40,7 +40,7 @@ func TestParseInventory(t *testing.T) {
 	}
 }
 
-const statusJSON = `{"host":{"hostname":"Merkur","cpu":"Apple M1","memory_gb":8,"macos_version":"26.5.2"},"battery":{"present":true,"percent":80}}`
+const statusJSON = `{"host":{"hostname":"Merkur","cpu":"Apple M1","memory_gb":8,"macos_version":"26.5.2","hardware":{"family":"MacBook Pro","size_inch":"13","chip":"M1","storage_bytes":251000190976}},"battery":{"present":true,"percent":80}}`
 const doctorJSON = `{"hostname":"Merkur","checks":[{"id":"power.autorestart","status":"FAIL","summary":"off"}],"passed":4,"warned":0,"failed":1}`
 
 func TestParseSSHProbe(t *testing.T) {
@@ -127,6 +127,8 @@ func TestPollInventoryOverSSH(t *testing.T) {
 		WithDoctor: true,
 		Transport:  "ssh",
 		SSHExtra:   "fleet check",
+
+		HardwareFormat: "{family} {size} {chip} {ram}/{ssd}",
 		Inventory: []InventoryNode{
 			{Name: "merkur", IP: "100.1.1.1", Role: "server", Managed: true, Headless: true},
 			{Name: "jupiter", IP: "100.1.1.2", Role: "dev", Managed: true},
@@ -148,6 +150,9 @@ func TestPollInventoryOverSSH(t *testing.T) {
 	m := byName["merkur"]
 	if m.Via != "ssh" || m.Snapshot == nil || m.Doctor == nil || len(m.Extra) != 1 || !m.Headless {
 		t.Fatalf("headless node over ssh: %+v", m)
+	}
+	if m.HardwareLabel != `MBP 13" M1 8/256` {
+		t.Fatalf("hardware label rendered from the remote snapshot: %q", m.HardwareLabel)
 	}
 	j := byName["jupiter"]
 	if j.Via != "ssh" || j.Doctor != nil {

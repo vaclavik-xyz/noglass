@@ -25,6 +25,7 @@ func newServeCmd() *cobra.Command {
 		nodesCSV       string
 		allOS          bool
 		interval       time.Duration
+		hwFormat       string
 	)
 
 	cmd := &cobra.Command{
@@ -46,6 +47,10 @@ func newServeCmd() *cobra.Command {
 				}
 			}
 
+			hwFmt, err := resolveHardwareFormat(hwFormat)
+			if err != nil {
+				return err
+			}
 			mgr := fleet.NewManager(fleet.Options{
 				AgentPort:  agentPort,
 				Token:      token,
@@ -53,6 +58,8 @@ func newServeCmd() *cobra.Command {
 				Names:      names,
 				AllOS:      allOS,
 				WithDoctor: true,
+
+				HardwareFormat: hwFmt,
 			}, execx.NewOSRunner(true))
 
 			logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
@@ -80,5 +87,6 @@ func newServeCmd() *cobra.Command {
 	cmd.Flags().StringVar(&nodesCSV, "nodes", "", "comma-separated hostnames to include")
 	cmd.Flags().BoolVar(&allOS, "all-os", false, "include non-macOS Tailscale peers")
 	cmd.Flags().DurationVar(&interval, "interval", 10*time.Second, "SSE refresh interval")
+	addHardwareFormatFlag(cmd, &hwFormat)
 	return cmd
 }

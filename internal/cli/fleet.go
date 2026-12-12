@@ -31,6 +31,7 @@ func newFleetCmd() *cobra.Command {
 		transport string
 		sshExtra  string
 		pollTO    time.Duration
+		hwFormat  string
 	)
 
 	makeManager := func(withDoctor bool) (*fleet.Manager, error) {
@@ -52,6 +53,10 @@ func newFleetCmd() *cobra.Command {
 				return nil, fmt.Errorf("inventory: %w", err)
 			}
 		}
+		hwFmt, err := resolveHardwareFormat(hwFormat)
+		if err != nil {
+			return nil, err
+		}
 		switch transport {
 		case "", "auto", "agent", "ssh":
 		default:
@@ -67,6 +72,8 @@ func newFleetCmd() *cobra.Command {
 			Inventory:  inv,
 			Transport:  transport,
 			SSHExtra:   sshExtra,
+
+			HardwareFormat: hwFmt,
 		}, execx.NewOSRunner(true)), nil
 	}
 
@@ -112,6 +119,7 @@ func newFleetCmd() *cobra.Command {
 	cmd.Flags().StringVar(&tag, "tag", "", "filter Tailscale peers by ACL tag (e.g. tag:noglass)")
 	cmd.Flags().StringVar(&nodesCSV, "nodes", "", "comma-separated hostnames to include (e.g. neptun,merkur)")
 	cmd.Flags().BoolVar(&allOS, "all-os", false, "include non-macOS Tailscale peers")
+	addHardwareFormatFlag(cmd, &hwFormat)
 	cmd.Flags().BoolVar(&once, "once", false, "print a single static fleet table and exit")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "output fleet snapshot as JSON and exit")
 	cmd.Flags().DurationVar(&interval, "interval", 30*time.Second, "TUI auto-refresh interval")
@@ -222,7 +230,7 @@ func printFleetTable(snap fleet.Snapshot) {
 	fmt.Printf("noglass fleet — %d node(s) (%d online, %d agent ready, %d on battery, %d doctor FAIL)\n",
 		snap.Summary.Total, snap.Summary.Online, snap.Summary.AgentReady, snap.Summary.OnBattery, snap.Summary.FailingChecks)
 	fmt.Println("──────────────────────────────────────────────────────────────────────────────────────────")
-	fmt.Printf("%-18s %-8s %-15s %-12s %-21s %-10s %-10s %s\n", "NODE", "ROLE", "TAILSCALE IP", "STATE", "BATTERY", "BATT AGE", "DOCTOR", "DETAIL")
+	fmt.Printf("%-18s %-8s %-22s %-15s %-12s %-21s %-10s %-10s %s\n", "NODE", "ROLE", "DEVICE", "TAILSCALE IP", "STATE", "BATTERY", "BATT AGE", "DOCTOR", "DETAIL")
 	for _, n := range snap.Nodes {
 		state := "offline"
 		switch {
@@ -232,6 +240,10 @@ func printFleetTable(snap fleet.Snapshot) {
 			state = "unreachable"
 		}
 		batt, age, doc, detail := "—", "—", "—", n.AgentError
+		device := n.HardwareLabel
+		if device == "" {
+			device = "—"
+		}
 		if st := n.Snapshot; st != nil {
 			if st.Battery.Present {
 				batt = fmt.Sprintf("%d%% (%s)", st.Battery.Percent, st.Battery.EffectiveLimit().Short())
@@ -241,7 +253,7 @@ func printFleetTable(snap fleet.Snapshot) {
 			} else {
 				batt = "desktop (AC)"
 			}
-			detail = fmt.Sprintf("%s • macOS %s • %.0fGB", st.Host.CPU, st.Host.MacOSVersion, st.Host.MemoryGB)
+			detail = "macOS " + st.Host.MacOSVersion
 		} else if n.NoNoglass && n.Via != "" {
 			detail = "noglass not installed"
 		} else if n.StatusErr {
@@ -257,7 +269,7 @@ func printFleetTable(snap fleet.Snapshot) {
 		if role == "" {
 			role = "—"
 		}
-		fmt.Printf("%-18s %-8s %-15s %-12s %-21s %-10s %-10s %s\n", n.Name, role, n.Peer.IPv4, state, batt, age, doc, detail)
+		fmt.Printf("%-18s %-8s %-22s %-15s %-12s %-21s %-10s %-10s %s\n", n.Name, role, device, n.Peer.IPv4, state, batt, age, doc, detail)
 		for _, e := range n.Extra {
 			fmt.Printf("%18s   %s\n", "", e)
 		}

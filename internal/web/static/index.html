@@ -203,7 +203,8 @@ function renderCard(n) {
 
     body = `
       <div class="kv">
-        <div class="k">Hardware</div><div>${esc(h.model)} • ${esc(h.cpu)} (${Math.round(h.memory_gb)} GB)</div>
+        <div class="k">Hardware</div><div>${esc(h.hardware?.summary || `${h.model} • ${h.cpu} (${Math.round(h.memory_gb)} GB)`)}</div>
+        ${h.hardware?.identity ? `<div class="k">Identity</div><div>${esc(h.hardware.identity)}</div>` : ''}
         <div class="k">macOS</div><div>${esc(h.macos_version)} [${esc(h.arch)}]${h.tahoe_preboot_ssh_supported ? ' • Tahoe SSH' : ''}</div>
         <div class="k">Uptime</div><div>${esc(h.uptime || '—')} (load ${esc(h.load_avg || '—')})</div>
         <div class="k">Power</div><div>sleep=${pw.ac?.sleep ?? '?'} autorestart=${pw.ac?.autorestart ?? '?'} caff=${pw.caffeinate_daemon_running}</div>
@@ -244,6 +245,7 @@ function renderCard(n) {
       <div class="card-head">
         <div>
           <div class="node-name">${esc(p.hostname)}</div>
+          ${n.hardware_label ? `<div class="node-sub" style="color:var(--text)">${esc(n.hardware_label)}</div>` : ''}
           <div class="node-sub">${esc(p.dns_name || p.ipv4)}</div>
         </div>
         ${badge}

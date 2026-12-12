@@ -189,8 +189,8 @@ func (m model) View() string {
 			b.WriteString(dimStyle.Render("No nodes found.") + "\n")
 		}
 	} else {
-		b.WriteString(dimStyle.Render(fmt.Sprintf("    %-16s %-8s %-11s %-*s %-10s %-12s %-9s %s",
-			"NODE", "ROLE", "LINK", powerW, "POWER", "BATT AGE", "LOAD/RAM", "DOCTOR", "DRIFT")) + "\n")
+		b.WriteString(dimStyle.Render(fmt.Sprintf("    %-16s %-8s %-*s %-11s %-*s %-10s %-5s %-9s %s",
+			"NODE", "ROLE", deviceW, "DEVICE", "LINK", powerW, "POWER", "BATT AGE", "LOAD", "DOCTOR", "DRIFT")) + "\n")
 		for i, n := range m.snap.Nodes {
 			row := formatNodeRow(n)
 			if i == m.cursor {
@@ -281,8 +281,12 @@ func fmtLatency(ms int64) string {
 
 func pad(s string, w int) string { return fmt.Sprintf("%-*s", w, truncate(s, w)) }
 
-// powerW fits the longest POWER cell, e.g. "AC 100% held 80% macOS".
-const powerW = 22
+// powerW fits the longest POWER cell, e.g. "AC 100% held 80% macOS";
+// deviceW fits the default hardware label, e.g. `MBP 16" M3 Max 128/8T`.
+const (
+	powerW  = 22
+	deviceW = 22
+)
 
 func formatNodeRow(n fleet.NodeState) string {
 	name := pad(n.Name, 16)
@@ -300,7 +304,11 @@ func formatNodeRow(n fleet.NodeState) string {
 		link = failStyle.Render(pad("unreachable", 11))
 	}
 
-	power, age, load, doc := pad("—", powerW), pad("—", 10), pad("—", 12), pad("—", 9)
+	power, age, load, doc := pad("—", powerW), pad("—", 10), pad("—", 5), pad("—", 9)
+	device := dimStyle.Render(pad("—", deviceW))
+	if n.HardwareLabel != "" {
+		device = pad(n.HardwareLabel, deviceW)
+	}
 	if st := n.Snapshot; st != nil {
 		if tr := st.BatteryTrend; tr != nil && st.Battery.Present {
 			if tr.HealthPer30d != nil {
@@ -329,7 +337,7 @@ func formatNodeRow(n fleet.NodeState) string {
 		if f := strings.Fields(st.Host.LoadAvg); len(f) > 0 {
 			load1 = f[0]
 		}
-		load = pad(fmt.Sprintf("%s / %.0fG", load1, st.Host.MemoryGB), 12)
+		load = pad(load1, 5)
 	} else if n.NoNoglass && n.Via != "" {
 		power = dimStyle.Render(pad("no noglass", powerW))
 	} else if n.StatusErr {
@@ -353,7 +361,7 @@ func formatNodeRow(n fleet.NodeState) string {
 			drift = passStyle.Render("ok")
 		}
 	}
-	return fmt.Sprintf("%s %s %s %s %s %s %s %s %s", health(n), name, role, link, power, age, load, doc, drift)
+	return fmt.Sprintf("%s %s %s %s %s %s %s %s %s %s", health(n), name, role, device, link, power, age, load, doc, drift)
 }
 
 // detailWidth is the room for a value inside the detail box (box border,
@@ -390,7 +398,14 @@ func renderDetailPane(n fleet.NodeState, width int) string {
 	}
 
 	if st := n.Snapshot; st != nil {
-		line(&b, "hardware", fmt.Sprintf("%s · %s (%d cores, %.0f GB)", st.Host.Model, st.Host.CPU, st.Host.CPUCores, st.Host.MemoryGB))
+		if hw := st.Host.HardwareSummary(); hw != "" {
+			line(&b, "hardware", hw)
+		} else {
+			line(&b, "hardware", fmt.Sprintf("%s · %s (%d cores, %.0f GB)", st.Host.Model, st.Host.CPU, st.Host.CPUCores, st.Host.MemoryGB))
+		}
+		if id := st.Host.HardwareIdentity(); id != "" {
+			line(&b, "identity", id)
+		}
 		os := "macOS " + st.Host.MacOSVersion
 		if st.Host.Uptime != "" {
 			os += dimStyle.Render(" · up " + st.Host.Uptime)

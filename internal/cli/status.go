@@ -69,7 +69,14 @@ func newStatusCmd() *cobra.Command {
 func printStatusTable(p statusPayload) {
 	fmt.Printf("noglass status — %s\n", p.Host.Hostname)
 	fmt.Println("────────────────────────────────────────────────────────────")
-	fmt.Printf("Hardware   : %s | %s (%d cores, %.0f GB RAM)\n", p.Host.Model, p.Host.CPU, p.Host.CPUCores, p.Host.MemoryGB)
+	if hw := p.Host.HardwareSummary(); hw != "" {
+		fmt.Printf("Hardware   : %s\n", hw)
+	} else {
+		fmt.Printf("Hardware   : %s | %s (%d cores, %.0f GB RAM)\n", p.Host.Model, p.Host.CPU, p.Host.CPUCores, p.Host.MemoryGB)
+	}
+	if id := p.Host.HardwareIdentity(); id != "" {
+		fmt.Printf("Identity   : %s\n", id)
+	}
 	fmt.Printf("macOS      : %s (%s) [%s]", p.Host.MacOSVersion, p.Host.MacOSBuild, p.Host.Arch)
 	if p.Host.TahoePrebootSSH {
 		fmt.Print(" • Tahoe pre-boot SSH capable")
