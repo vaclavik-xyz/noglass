@@ -60,6 +60,14 @@ actually holds the battery: a batt cap, the macOS 26 built-in Charge Limit
 (min. 80%, reported as WARN when it differs from the profile), or Optimized
 Battery Charging. Details are in [ARCHITECTURE.md](./ARCHITECTURE.md#battery-charge-limit).
 
+### Battery history
+
+The agent logs one battery snapshot per day (health, capacities, cycles,
+temperatures) to `/Library/Application Support/noglass/battery-history.jsonl`.
+`noglass battery history` lists it and fits the 30/90-day health and capacity
+loss and cycles/day, or says there is not enough data yet. `fleet`/`serve` show
+the trend per node (`BATT AGE`). See [ARCHITECTURE.md](./ARCHITECTURE.md#battery-history).
+
 ## Architecture & Roadmap
 
 See [`ARCHITECTURE.md`](./ARCHITECTURE.md) for the full architecture (including v0.2 Tailscale fleet control plane / Smart UPS daemon and v0.3 on-demand `CGVirtualDisplay` + Tart VM orchestration + RP2040 Day-0 HID bootstrap).

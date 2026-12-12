@@ -74,6 +74,6 @@ func newBatteryCmd() *cobra.Command {
 	}
 	limitCmd.Flags().BoolVar(&dryRun, "dry-run", false, "preview planned command without applying")
 
-	cmd.AddCommand(statusCmd, limitCmd)
+	cmd.AddCommand(statusCmd, limitCmd, newBatteryHistoryCmd())
 	return cmd
 }

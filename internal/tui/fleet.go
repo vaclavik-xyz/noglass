@@ -9,6 +9,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/vaclavik-xyz/noglass/internal/battery/history"
 	"github.com/vaclavik-xyz/noglass/internal/doctor"
 	"github.com/vaclavik-xyz/noglass/internal/fleet"
 )
@@ -187,8 +188,8 @@ func (m model) View() string {
 			b.WriteString(dimStyle.Render("No nodes found.") + "\n")
 		}
 	} else {
-		b.WriteString(dimStyle.Render(fmt.Sprintf("    %-16s %-8s %-11s %-17s %-12s %-9s %s",
-			"NODE", "ROLE", "LINK", "POWER", "LOAD/RAM", "DOCTOR", "DRIFT")) + "\n")
+		b.WriteString(dimStyle.Render(fmt.Sprintf("    %-16s %-8s %-11s %-17s %-10s %-12s %-9s %s",
+			"NODE", "ROLE", "LINK", "POWER", "BATT AGE", "LOAD/RAM", "DOCTOR", "DRIFT")) + "\n")
 		for i, n := range m.snap.Nodes {
 			row := formatNodeRow(n)
 			if i == m.cursor {
@@ -295,8 +296,15 @@ func formatNodeRow(n fleet.NodeState) string {
 		link = failStyle.Render(pad("unreachable", 11))
 	}
 
-	power, load, doc := pad("—", 17), pad("—", 12), pad("—", 9)
+	power, age, load, doc := pad("—", 17), pad("—", 10), pad("—", 12), pad("—", 9)
 	if st := n.Snapshot; st != nil {
+		if tr := st.BatteryTrend; tr != nil && st.Battery.Present {
+			if tr.HealthPer30d != nil {
+				age = pad(tr.Short(), 10)
+			} else {
+				age = dimStyle.Render(pad(tr.Short(), 10))
+			}
+		}
 		switch {
 		case !st.Battery.Present:
 			power = pad("desktop", 17)
@@ -342,7 +350,7 @@ func formatNodeRow(n fleet.NodeState) string {
 			drift = passStyle.Render("ok")
 		}
 	}
-	return fmt.Sprintf("%s %s %s %s %s %s %s %s", health(n), name, role, link, power, load, doc, drift)
+	return fmt.Sprintf("%s %s %s %s %s %s %s %s %s", health(n), name, role, link, power, age, load, doc, drift)
 }
 
 // detailWidth is the room for a value inside the detail box (box border,
@@ -390,6 +398,9 @@ func renderDetailPane(n fleet.NodeState, width int) string {
 		if st.Battery.Present {
 			line(&b, "battery", fmt.Sprintf("%d%% %s · health %.0f%% · %d cycles · %.0f°C",
 				st.Battery.Percent, st.Battery.PowerSource, st.Battery.HealthPercent, st.Battery.CycleCount, st.Battery.TempCelsius))
+			if tr := st.BatteryTrend; tr != nil {
+				line(&b, "batt age", trendDetail(*tr))
+			}
 		}
 		disk := "free " + st.Host.Disk.RootFreeGB
 		if st.Host.Disk.SMARTStatus != "" {
@@ -458,4 +469,20 @@ func sanitizeTerm(s string) string {
 		b.WriteRune(r)
 	}
 	return b.String()
+}
+
+// trendDetail spells out the battery ageing trend for the node detail pane.
+func trendDetail(t history.Trend) string {
+	parts := []string{}
+	for _, w := range t.Windows {
+		if w.OK {
+			parts = append(parts, fmt.Sprintf("%dd %+.1f%% (%+d mAh)", w.Days, w.HealthDelta, w.CapacityDeltaMah))
+		} else {
+			parts = append(parts, fmt.Sprintf("%dd n/a", w.Days))
+		}
+	}
+	if t.CyclesPerDay != nil {
+		parts = append(parts, fmt.Sprintf("%.2f cycles/day", *t.CyclesPerDay))
+	}
+	return fmt.Sprintf("%s · %s (%d records)", t.Short(), strings.Join(parts, " · "), t.Records)
 }
