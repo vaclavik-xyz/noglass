@@ -2,6 +2,7 @@ package history
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -236,5 +237,20 @@ func TestTrendStale(t *testing.T) {
 
 	if tr := ComputeTrend(nil, last.Add(30*24*time.Hour)); tr.Stale || tr.Label != "no data" {
 		t.Fatalf("an empty log is 'no data', not stale: %+v", tr)
+	}
+}
+
+// A same-day record has age 0 and is not stale; both fields must still be
+// in the JSON so the API distinguishes "fresh" from "agent too old".
+func TestTrendJSONKeepsFreshAgeAndStale(t *testing.T) {
+	recs := series(3, -0.02, 0.5)
+	b, err := json.Marshal(ComputeTrend(recs, recs[len(recs)-1].Time))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"age_days":0`, `"stale":false`} {
+		if !strings.Contains(string(b), want) {
+			t.Fatalf("trend JSON lacks %s: %s", want, b)
+		}
 	}
 }

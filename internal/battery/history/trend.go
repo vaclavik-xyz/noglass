@@ -49,9 +49,11 @@ type Trend struct {
 	last           time.Time // newest record used, for the age check
 	// AgeDays is how old the latest record was at evaluation time. Stale is
 	// set beyond StaleAfter: the agent stopped recording (not running, host
-	// off), so the trend describes LastDate, not today.
-	AgeDays float64 `json:"age_days,omitempty"`
-	Stale   bool    `json:"stale,omitempty"`
+	// off), so the trend describes LastDate, not today. Both are always
+	// emitted (no omitempty): a fresh log reports age_days 0 and stale false,
+	// which clients must be able to tell from an older agent without them.
+	AgeDays float64 `json:"age_days"`
+	Stale   bool    `json:"stale"`
 	// Label is Short() precomputed for the web dashboard.
 	Label string `json:"label"`
 }
