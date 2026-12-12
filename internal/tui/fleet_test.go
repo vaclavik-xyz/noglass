@@ -50,3 +50,11 @@ func TestBattAgeShowsStale(t *testing.T) {
 		t.Fatalf("row %q must show stale 5d", row)
 	}
 }
+
+func TestDeviceColumn(t *testing.T) {
+	n := node(battery.Info{}, nil)
+	n.HardwareLabel = `MBP 14" M4 16/512`
+	if row := formatNodeRow(n); !strings.Contains(row, `MBP 14" M4 16/512`) {
+		t.Fatalf("row %q missing device label", row)
+	}
+}

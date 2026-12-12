@@ -7,7 +7,25 @@ Nodes install noglass with `go install github.com/vaclavik-xyz/noglass/cmd/nogla
 which resolves to the newest tag. Changes merged to `main` reach them only
 with the next tag.
 
-## [v0.3.1] — 2026-12-12
+## [Unreleased]
+
+### Added
+- **Device identity and specs** for every node: marketing name ("MacBook Pro
+  (14-inch, Nov 2024)"), chip with P/E CPU and GPU cores, RAM, SSD size, part
+  number, A-number and serial number. They come from ioreg/sysctl (no
+  network, no `system_profiler`) and appear in `status` (`host.hardware` in
+  JSON), the TUI detail pane and the dashboard card.
+- `DEVICE` column in `fleet --once`, the TUI and the dashboard card header,
+  e.g. `MBP 14" M4 16/512`. The label is a template set with `--hw-format`
+  on `fleet`/`serve` or `NOGLASS_HW_FORMAT`. Tokens: `{family} {Family}
+  {name} {size} {year} {chip} {cores} {gpu} {ram} {ssd} {model} {part} {a}
+  {serial} {hostname}`. Unknown tokens are rejected and missing values
+  collapse cleanly.
+
+### Changed
+- The TUI `LOAD/RAM` column is now `LOAD`; RAM is part of the device label.
+
+ — 2026-12-12
 
 ### Fixed
 - The fleet TUI POWER column and the `serve` dashboard showed "no cap" /

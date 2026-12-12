@@ -60,6 +60,16 @@ actually holds the battery: a batt cap, the macOS 26 built-in Charge Limit
 (min. 80%, reported as WARN when it differs from the profile), or Optimized
 Battery Charging. Details are in [ARCHITECTURE.md](./ARCHITECTURE.md#battery-charge-limit).
 
+### Device column
+
+`fleet` and `serve` label every node with its hardware, e.g.
+`MBP 14" M4 16/512` (family, size, chip, RAM/SSD). The full spec and the
+identifiers (part number, A-number, serial) appear in the TUI detail pane
+and on the dashboard card. Change the label with `--hw-format` or once per
+machine with `NOGLASS_HW_FORMAT`, e.g.
+`export NOGLASS_HW_FORMAT='{Family} {size} {year} · {chip} {cores} · {ram}/{ssd} · {serial}'`.
+Run `noglass fleet --help` for all tokens.
+
 ### Battery history
 
 The agent logs one battery snapshot per day (health, capacities, cycles,

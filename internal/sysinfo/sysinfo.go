@@ -32,6 +32,7 @@ type Info struct {
 	FileVaultEnabled *bool      `json:"filevault_enabled"`
 	FileVaultRaw     string     `json:"filevault_raw"`
 	Disk             DiskHealth `json:"disk"`
+	Hardware         Hardware   `json:"hardware"`
 }
 
 // DiskHealth reports root volume usage and NVMe SMART wear when available.
@@ -99,7 +100,12 @@ func Collect(ctx context.Context, r execx.Runner) Info {
 		info.FileVaultEnabled = fv
 	}
 
-	info.Disk = collectDiskHealth(ctx, r)
+	var diskBytes uint64
+	info.Disk, diskBytes = collectDiskHealth(ctx, r)
+	info.Hardware = collectHardware(ctx, r, info.Model, info.CPU)
+	info.Hardware.StorageBytes = diskBytes
+	info.Hardware.Summary = info.HardwareSummary()
+	info.Hardware.Identity = info.HardwareIdentity()
 	return info
 }
 
@@ -157,8 +163,11 @@ func ParseUptime(out string) (uptimeStr string, loadAvg string) {
 	return uptimeStr, loadAvg
 }
 
-func collectDiskHealth(ctx context.Context, r execx.Runner) DiskHealth {
+// collectDiskHealth also returns the internal disk's size in bytes (0 if
+// unknown) from the same diskutil call, for Hardware.StorageBytes.
+func collectDiskHealth(ctx context.Context, r execx.Runner) (DiskHealth, uint64) {
 	dh := DiskHealth{Device: "disk0"}
+	var sizeBytes uint64
 
 	// Root volume free space via df -k /
 	if res, err := r.Run(ctx, "df", "-k", "/"); err == nil {
@@ -182,6 +191,7 @@ func collectDiskHealth(ctx context.Context, r execx.Runner) DiskHealth {
 
 	// Basic SMART status via diskutil info disk0 (works without smartmontools)
 	if res, err := r.Run(ctx, "diskutil", "info", "disk0"); err == nil {
+		sizeBytes = parseDiskSizeBytes(res.Stdout)
 		for _, line := range strings.Split(res.Stdout, "\n") {
 			if strings.Contains(line, "SMART Status:") {
 				parts := strings.SplitN(line, ":", 2)
@@ -201,7 +211,7 @@ func collectDiskHealth(ctx context.Context, r execx.Runner) DiskHealth {
 		}
 	}
 
-	return dh
+	return dh, sizeBytes
 }
 
 type smartctlOutput struct {

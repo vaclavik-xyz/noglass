@@ -41,6 +41,9 @@ type Options struct {
 	// SSHExtra is an optional shell command run on each node over ssh; its
 	// output lines are shown with the node (e.g. a dotfiles drift check).
 	SSHExtra string
+	// HardwareFormat is the template for NodeState.HardwareLabel (see
+	// sysinfo.HardwareTokens); empty means sysinfo.DefaultHardwareFormat.
+	HardwareFormat string
 }
 
 // NodeState combines Tailscale peer discovery with live noglass agent telemetry.
@@ -62,6 +65,10 @@ type NodeState struct {
 	LatencyMs      int64               `json:"latency_ms,omitempty"`
 	Snapshot       *agent.NodeSnapshot `json:"snapshot,omitempty"`
 	Doctor         *doctor.Report      `json:"doctor,omitempty"`
+	// HardwareLabel is the short device description rendered from
+	// Options.HardwareFormat, e.g. `MBP 14" M4 16/512`. The TUI, the fleet
+	// table and the serve dashboard all show this one value.
+	HardwareLabel string `json:"hardware_label,omitempty"`
 }
 
 // Summary aggregates fleet-wide health counters.
@@ -224,6 +231,14 @@ func containsFold(list []string, s string) bool {
 }
 
 func (m *Manager) probe(ctx context.Context, t target) NodeState {
+	ns := m.probeNode(ctx, t)
+	if ns.Snapshot != nil {
+		ns.HardwareLabel = ns.Snapshot.Host.HardwareLabel(m.opts.HardwareFormat)
+	}
+	return ns
+}
+
+func (m *Manager) probeNode(ctx context.Context, t target) NodeState {
 	var ns NodeState
 	if m.opts.Transport != "ssh" {
 		ns = m.probePeer(ctx, t.peer)
