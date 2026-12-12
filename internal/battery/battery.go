@@ -26,8 +26,18 @@ type Info struct {
 	AmperageA         float64 `json:"amperage_a,omitempty"`
 	PowerWatts        float64 `json:"power_watts,omitempty"`
 	AdapterWatts      int     `json:"adapter_watts,omitempty"`
-	ChargeLimitPct    int     `json:"charge_limit_pct,omitempty"`
-	LimiterBackend    string  `json:"limiter_backend,omitempty"`
+	// ChargeLimitPct is the cap enforced by noglass's backend (LimiterBackend, i.e. batt).
+	ChargeLimitPct int    `json:"charge_limit_pct,omitempty"`
+	LimiterBackend string `json:"limiter_backend,omitempty"`
+	// OSChargeLimitPct is a cap macOS itself enforces (e.g. the macOS 26
+	// built-in Charge Limit), read from powerd's policy plist.
+	OSChargeLimitPct    int    `json:"os_charge_limit_pct,omitempty"`
+	OSChargeLimitReason string `json:"os_charge_limit_reason,omitempty"`
+	// DailyMinSoc/DailyMaxSoc are the gas gauge's raw state-of-charge range
+	// for the current day (BatteryData). A narrow range on AC is evidence the
+	// battery is being held, whoever holds it.
+	DailyMinSoc int `json:"daily_min_soc,omitempty"`
+	DailyMaxSoc int `json:"daily_max_soc,omitempty"`
 }
 
 // Inspect reads battery telemetry natively via `pmset -g batt` and `ioreg -rn AppleSmartBattery`,
@@ -44,9 +54,13 @@ func Inspect(ctx context.Context, r execx.Runner) Info {
 
 	if ctrl := DetectController(r); ctrl != nil {
 		info.LimiterBackend = ctrl.Name()
-		if lim, err := ctrl.GetLimit(ctx); err == nil && lim > 0 {
+		// batt reports 100% when limiting is disabled; that is no limit.
+		if lim, err := ctrl.GetLimit(ctx); err == nil && lim > 0 && lim < 100 {
 			info.ChargeLimitPct = lim
 		}
+	}
+	if info.Present {
+		inspectOSLimit(ctx, r, &info)
 	}
 
 	return info
@@ -57,6 +71,7 @@ var (
 	reIORegNum     = regexp.MustCompile(`^"([A-Za-z0-9_]+)"\s*=\s*(-?\d+)$`)
 	reIORegBool    = regexp.MustCompile(`^"([A-Za-z0-9_]+)"\s*=\s*(Yes|No)$`)
 	reAdapterWatts = regexp.MustCompile(`"Watts"\s*=\s*(\d+)`)
+	reDailySoc     = regexp.MustCompile(`"Daily(Min|Max)Soc"\s*=\s*(\d+)`)
 )
 
 func parsePMSetBatt(out string, info *Info) {
@@ -104,6 +119,17 @@ func parseIORegBattery(out string, info *Info) {
 			if m := reAdapterWatts.FindStringSubmatch(trim); len(m) == 2 {
 				if w, err := strconv.Atoi(m[1]); err == nil {
 					info.AdapterWatts = w
+				}
+			}
+			continue
+		}
+		if strings.HasPrefix(trim, `"BatteryData"`) {
+			for _, m := range reDailySoc.FindAllStringSubmatch(trim, -1) {
+				v, _ := strconv.Atoi(m[2])
+				if m[1] == "Min" {
+					info.DailyMinSoc = v
+				} else {
+					info.DailyMaxSoc = v
 				}
 			}
 			continue

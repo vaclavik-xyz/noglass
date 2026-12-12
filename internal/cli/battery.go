@@ -40,10 +40,10 @@ func newBatteryCmd() *cobra.Command {
 			if info.AdapterWatts > 0 {
 				fmt.Printf("AC Adapter   : %dW\n", info.AdapterWatts)
 			}
-			if info.ChargeLimitPct > 0 {
-				fmt.Printf("Charge Limit : %d%% (via %s)\n", info.ChargeLimitPct, info.LimiterBackend)
+			if lim := info.EffectiveLimit(); lim.Source == battery.SourceNoglass {
+				fmt.Printf("Charge Limit : %s\n", lim)
 			} else {
-				fmt.Println("Charge Limit : NONE (recommended: 60-80% for 24/7 plugged-in MacBooks)")
+				fmt.Printf("Charge Limit : %s (recommended: 60-70%% via noglass for 24/7 plugged-in MacBooks)\n", lim)
 			}
 			return nil
 		},
@@ -53,7 +53,7 @@ func newBatteryCmd() *cobra.Command {
 	var dryRun bool
 	limitCmd := &cobra.Command{
 		Use:   "limit <percent>",
-		Short: "Set SMC battery charge limit (20-100%, recommended 60-80% for 24/7 nodes)",
+		Short: "Set SMC battery charge limit (20-100%, recommended 60-70% for 24/7 nodes)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			pct, err := strconv.Atoi(args[0])

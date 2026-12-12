@@ -49,6 +49,7 @@ type Options struct {
 	UPSConfig           config.UPSConfig
 	GUISocketPath       string
 	MaxMacOSVMs         int
+	ChargeLimitTarget   int // profile battery.charge_limit doctor compares against (0 = none)
 }
 
 // NodeSnapshot is the canonical telemetry payload returned by GET /api/v1/status.
@@ -226,7 +227,7 @@ func (s *Server) collectDoctorCached(ctx context.Context, maxAge time.Duration) 
 	}
 	s.cacheMu.Unlock()
 
-	rep := doctor.Run(ctx, s.runner)
+	rep := doctor.Run(ctx, s.runner, doctor.Options{ChargeLimitTarget: s.opts.ChargeLimitTarget})
 	s.cacheMu.Lock()
 	s.cachedDoc = &rep
 	s.cachedDocAt = time.Now()

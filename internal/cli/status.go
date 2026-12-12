@@ -76,10 +76,7 @@ func printStatusTable(p statusPayload) {
 
 	// Battery
 	if p.Battery.Present {
-		limitStr := "none"
-		if p.Battery.ChargeLimitPct > 0 {
-			limitStr = fmt.Sprintf("%d%% (%s)", p.Battery.ChargeLimitPct, p.Battery.LimiterBackend)
-		}
+		limitStr := p.Battery.EffectiveLimit().String()
 		fmt.Printf("Battery    : %d%% (%s) | health %.1f%% (%d cycles) | %.1f°C | %.1fW | limit: %s\n",
 			p.Battery.Percent, p.Battery.PowerSource, p.Battery.HealthPercent,
 			p.Battery.CycleCount, p.Battery.TempCelsius, p.Battery.PowerWatts, limitStr)

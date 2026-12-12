@@ -234,11 +234,7 @@ func printFleetTable(snap fleet.Snapshot) {
 		batt, doc, detail := "—", "—", n.AgentError
 		if st := n.Snapshot; st != nil {
 			if st.Battery.Present {
-				lim := "no-cap"
-				if st.Battery.ChargeLimitPct > 0 {
-					lim = fmt.Sprintf("cap %d%%", st.Battery.ChargeLimitPct)
-				}
-				batt = fmt.Sprintf("%d%% (%s)", st.Battery.Percent, lim)
+				batt = fmt.Sprintf("%d%% (%s)", st.Battery.Percent, st.Battery.EffectiveLimit().Short())
 			} else {
 				batt = "desktop (AC)"
 			}

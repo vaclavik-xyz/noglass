@@ -44,12 +44,14 @@ func newAgentRunCmd() *cobra.Command {
 		Short: "Run the node agent in the foreground (HTTP/SSE API + Smart UPS watchdog)",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			prof := config.DefaultProfile()
+			chargeTarget := 0 // only an explicit profile sets the doctor target
 			if profilePath != "" {
 				var err error
 				prof, err = config.Load(profilePath)
 				if err != nil {
 					return err
 				}
+				chargeTarget = prof.Battery.ChargeLimit
 			}
 			if token == "" {
 				token = os.Getenv("NOGLASS_AGENT_TOKEN")
@@ -66,6 +68,7 @@ func newAgentRunCmd() *cobra.Command {
 				PollInterval:        interval,
 				UPSConfig:           prof.Battery.UPSMode,
 				MaxMacOSVMs:         prof.Workloads.Tart.MaxMacOSVM,
+				ChargeLimitTarget:   chargeTarget,
 			}, r, logger)
 			if err != nil {
 				return err

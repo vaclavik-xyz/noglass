@@ -2,6 +2,7 @@ package battery
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"regexp"
@@ -19,6 +20,10 @@ type ChargeController interface {
 	GetLimit(ctx context.Context) (int, error)
 	SetLimit(ctx context.Context, pct int) error
 }
+
+// ErrNoController means no charge-limit backend (batt) is installed and none
+// could be installed, so a requested charge limit cannot be enforced.
+var ErrNoController = errors.New("no SMC charge controller (batt) found")
 
 // BattController wraps the open-source `batt` CLI/daemon.
 type BattController struct {
@@ -107,16 +112,27 @@ func ApplyLimit(ctx context.Context, r execx.Runner, pct int) (string, error) {
 				return "", fmt.Errorf("start batt daemon: %w", err)
 			}
 			ctrl = &BattController{runner: r, bin: "/opt/homebrew/bin/batt"}
-		} else if r.DryRun() {
-			_, _ = r.Mutate(ctx, "set SMC battery charge limit (requires batt)", "batt", "limit", strconv.Itoa(pct))
-			return fmt.Sprintf("would set battery charge limit to %d%% (install `batt` first: brew install batt)", pct), nil
 		} else {
-			return "", fmt.Errorf("no SMC charge controller found; install `batt` (brew install batt && sudo brew services start batt)")
+			// Never report success without a backend: a profile that asks for
+			// a cap must not look converged while the battery sits at 100%.
+			return "", fmt.Errorf("%w; charge limit %d%% NOT applied (brew install batt && sudo brew services start batt)", ErrNoController, pct)
 		}
 	}
 
 	if err := ctrl.SetLimit(ctx, pct); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("set battery charge limit to %d%% via %s", pct, ctrl.Name()), nil
+	if r.DryRun() {
+		return fmt.Sprintf("would set battery charge limit to %d%% via %s", pct, ctrl.Name()), nil
+	}
+	// Read the cap back: `batt limit` can exit 0 while its daemon is not
+	// running, which would leave the SMC uncapped.
+	got, err := ctrl.GetLimit(ctx)
+	if err != nil {
+		return "", fmt.Errorf("verify charge limit via %s: %w", ctrl.Name(), err)
+	}
+	if got != pct {
+		return "", fmt.Errorf("%s accepted limit %d%% but reports %d%%; is its daemon running? (sudo brew services start batt)", ctrl.Name(), pct, got)
+	}
+	return fmt.Sprintf("set battery charge limit to %d%% via %s (verified)", pct, ctrl.Name()), nil
 }
