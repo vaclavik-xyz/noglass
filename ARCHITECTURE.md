@@ -125,7 +125,7 @@ Apple does not document the units, observed as 0.1 °C, °C and hours).
 
 ## Roadmap
 
-### v0.1 (Current) — Bare-Metal Core, Doctor & SSH Bootstrap
+### v0.1 — Bare-Metal Core, Doctor & SSH Bootstrap
 - [x] Declarative YAML profiles (`profiles/base-slabtop.yaml`, `profiles/a2485-ci-node.yaml`, `profiles/homelab-ups.yaml`)
 - [x] Native macOS hardware, battery (`AppleSmartBattery`), power (`pmset`), Tailscale, FileVault, and SMART inspection
 - [x] `noglass status` (human-readable & `--json`)
@@ -134,7 +134,7 @@ Apple does not document the units, observed as 0.1 °C, °C and hours).
 - [x] `noglass battery` (detailed battery health/power telemetry + charge limit control)
 - [x] `noglass bootstrap user@host -f <profile.yaml>` (remote SSH provisioning from your main Mac)
 
-### v0.2 (Current) — Persistent Node Agent, Smart UPS & Fleet Control Plane
+### v0.2 — Persistent Node Agent, Smart UPS & Fleet Control Plane
 - [x] `noglass agent run|install|uninstall` (`LaunchDaemon`) exposing Tailscale-restricted HTTP+SSE API (`/healthz`, `/api/v1/status`, `/api/v1/doctor`, `/api/v1/events`, `/api/v1/battery/history`, remote battery limit & reboot/`fdesetup authrestart`)
 - [x] Real-time Smart UPS watchdog (`internal/ups`: AC-loss detection, Discord/generic webhook alerts, automatic graceful shutdown below threshold)
 - [x] Tailscale tailnet peer discovery & concurrent fleet client (`internal/fleet`)
@@ -142,7 +142,7 @@ Apple does not document the units, observed as 0.1 °C, °C and hours).
 - [x] `noglass serve` single-binary embedded Web Dashboard (SSE live stream, doctor findings, 1-click cap & reboot)
 - [ ] (v0.2.x) Native Go/cgo Apple SMC read/write (`CHTE` / `CH0B` / `CH0C`) and `IOReport` power/thermal metrics (zero external binaries)
 
-### v0.3 (Current) — Virtual Display Helper, Tart Orchestration & Day-0 Hardware Key
+### v0.3 (Current, released as v0.3.0) — Virtual Display Helper, Tart Orchestration & Day-0 Hardware Key
 - [x] `noglass gui-helper run|install` (`LaunchAgent` in Aqua session) + native Objective-C/cgo `CGVirtualDisplay` backend (`internal/display`) + `noglass display on|off|status` + remote `noglass fleet display <node> on|off`
 - [x] `internal/tart` + `noglass tart status|clone|start|stop|delete` with Apple EULA 2-macOS-VM guard and automatic Smart UPS pre-shutdown VM stop hook
 - [x] `noglass bootstrap --install-agent` persisting `/etc/noglass/profile.yaml` and installing `io.noglass.agent` in a single SSH pass
