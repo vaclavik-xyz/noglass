@@ -322,10 +322,11 @@ const maxSafeChargeLimit = 85
 
 // evaluateChargeLimit judges the battery.charge_limit check from what the
 // host actually does, not from whether batt happens to be installed:
-//   - PASS: noglass (batt) enforces the profile target, or with no target a
-//     cap within the safe range.
-//   - WARN: a cap exists but noglass does not own it or it differs from the
-//     target (macOS built-in Charge Limit, Optimized Battery Charging, or a
+//   - PASS: noglass (batt) enforces the profile target; with no profile
+//     target, any configured cap (batt or macOS Charge Limit) within the safe
+//     range.
+//   - WARN: a cap exists but, against a profile target, noglass does not own
+//     it or it differs from the target (macOS built-in Charge Limit, Optimized Battery Charging, or a
 //     battery observed holding below full on AC); the summary names the number.
 //   - FAIL: nothing keeps the battery away from 100%.
 func evaluateChargeLimit(b battery.Info, target int) Check {
@@ -362,7 +363,10 @@ func evaluateChargeLimit(b battery.Info, target int) Check {
 			c.Fix = setFix
 		}
 	case battery.SourceMacOSChargeLimit:
-		if (target > 0 && lim.Pct == target) || (target == 0 && lim.Pct <= maxSafeChargeLimit) {
+		// With a profile target this is WARN even when the numbers match:
+		// noglass does not own the setting (anyone can switch it off in
+		// System Settings) and apply would still fail without batt.
+		if target == 0 && lim.Pct <= maxSafeChargeLimit {
 			c.Status = Pass
 			c.Summary = fmt.Sprintf("Charge limit enforced at %d%% by the macOS built-in Charge Limit (not noglass)", lim.Pct)
 		} else {

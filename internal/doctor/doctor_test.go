@@ -146,7 +146,7 @@ func TestChargeLimitCheckStates(t *testing.T) {
 		{"batt no target", battery.Info{Present: true, ChargeLimitPct: 65, LimiterBackend: "batt"}, 0, Pass, "65% via batt", ""},
 		{"batt high no target", battery.Info{Present: true, ChargeLimitPct: 90, LimiterBackend: "batt"}, 0, Warn, "high (90%", "limit 70"},
 		{"macOS limit vs profile", neptun, 70, Warn, "80% by the macOS built-in Charge Limit, not noglass; profile target is 70%", "brew install batt"},
-		{"macOS limit matches", neptun, 80, Pass, "80% by the macOS built-in Charge Limit", ""},
+		{"macOS limit matches target but noglass does not own it", neptun, 80, Warn, "80% by the macOS built-in Charge Limit, not noglass; profile target is 80%", "limit 80"},
 		{"macOS limit no target", neptun, 0, Pass, "macOS built-in Charge Limit", ""},
 		{"macOS temporary policy", optPolicy, 70, Warn, "temporary macOS charging policy (optimizedBatteryCharging)", "limit 70"},
 		{"observed hold", optimized, 70, Warn, "holding at 80% on AC, daily SoC 78-78%", "limit 70"},

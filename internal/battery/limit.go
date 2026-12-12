@@ -77,3 +77,16 @@ func (l LimitStatus) String() string {
 	}
 	return "NONE"
 }
+
+// Short is a compact label for fleet tables: "cap N%" only for a noglass cap.
+func (l LimitStatus) Short() string {
+	switch l.Source {
+	case SourceNoglass:
+		return fmt.Sprintf("cap %d%%", l.Pct)
+	case SourceMacOSChargeLimit:
+		return fmt.Sprintf("os-cap %d%%", l.Pct)
+	case SourceMacOSPolicy, SourceObserved:
+		return fmt.Sprintf("held %d%%", l.Pct)
+	}
+	return "no-cap"
+}

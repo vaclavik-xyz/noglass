@@ -80,7 +80,7 @@ actually does (`internal/battery/limit.go`), compared with the profile target
 | Evidence | Source | Doctor |
 |---|---|---|
 | `batt status` upper limit < 100% | noglass | PASS at target (or ≤85% with no target), else WARN with both numbers |
-| powerd policy `manualChargeLimit` | macOS 26 built-in Charge Limit (System Settings → Battery → Charging, 80–100%) | PASS if it equals the target, else WARN with the number |
+| powerd policy `manualChargeLimit` | macOS 26 built-in Charge Limit (System Settings → Battery → Charging, 80–100%) | WARN with the number whenever the profile sets a target (noglass does not own it, even if it matches); PASS at ≤85% only with no target |
 | other active powerd policy | e.g. Optimized Battery Charging | WARN: temporary, still tops up to 100% |
 | on AC, not charging, SoC ≤95% and `DailyMaxSoc` ≤95% | observed, cause unknown | WARN with the observed level |
 | none of the above | — | FAIL |
