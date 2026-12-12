@@ -73,7 +73,10 @@ func TestSWRCacheServesStaleAndRefreshesOnce(t *testing.T) {
 		}
 	}
 	close(gate)
-	waitFor(t, func() bool { v, _ := c.get(context.Background(), context.Background(), time.Minute, time.Minute, collect); return v == 2 })
+	waitFor(t, func() bool {
+		v, _ := c.get(context.Background(), context.Background(), time.Minute, time.Minute, collect)
+		return v == 2
+	})
 	if n := calls.Load(); n != 2 {
 		t.Fatalf("collections = %d; concurrent stale reads must share one refresh", n)
 	}
@@ -116,5 +119,41 @@ func waitFor(t *testing.T, cond func() bool) {
 			t.Fatal("condition not met in time")
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// After a mutating action the next read waits for post-action state instead
+// of serving the pre-action value, even when a pre-action collection is
+// already running; it falls back to the old value only if the client gives up.
+func TestSWRCacheReadAfterInvalidateWaitsForNewState(t *testing.T) {
+	var c swrCache[int]
+	var state atomic.Int32
+	state.Store(1)
+	gate := make(chan struct{}, 4)
+	collect := func(ctx context.Context) int {
+		v := int(state.Load()) // read the "system" before the slow part
+		<-gate
+		return v
+	}
+	gate <- struct{}{}
+	if v, _ := c.get(context.Background(), context.Background(), time.Minute, time.Minute, collect); v != 1 {
+		t.Fatalf("first value = %d", v)
+	}
+
+	c.refresh(context.Background(), time.Minute, collect) // pre-action collection in flight
+	waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.inflight != nil })
+	time.Sleep(10 * time.Millisecond) // let it read state 1
+	state.Store(2)                    // the action
+	c.invalidate()
+
+	short, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if v, ok := c.get(short, context.Background(), time.Minute, time.Minute, collect); !ok || v != 1 {
+		t.Fatalf("client that gives up gets the old value: %d, %v", v, ok)
+	}
+
+	go func() { gate <- struct{}{}; gate <- struct{}{} }() // finish pre- and post-action collections
+	if v, ok := c.get(context.Background(), context.Background(), time.Minute, time.Minute, collect); !ok || v != 2 {
+		t.Fatalf("read after invalidate = %d, %v; want post-action 2", v, ok)
 	}
 }

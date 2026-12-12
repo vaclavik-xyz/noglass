@@ -24,40 +24,49 @@ type swrCache[T any] struct {
 	val      *T
 	at       time.Time // zero = stale (never fresh, or invalidated)
 	gen      uint64    // bumped by invalidate
+	dirty    bool      // invalidated; no post-invalidate collection finished yet
 	inflight chan struct{}
 }
 
-// get returns a value no older than maxAge if there is one; otherwise the
-// stale value (and starts a refresh); otherwise it waits for the first
-// collection until reqCtx ends. ok is false only when no value exists yet.
+// get returns a value no older than maxAge if there is one. Otherwise it
+// returns the stale value at once and refreshes in the background, except
+// after invalidate: then it waits for a collection that started after the
+// action, falling back to the stale value only when reqCtx ends first. With
+// no value at all it waits for the first collection. ok is false only when
+// reqCtx ended before any value existed.
 func (c *swrCache[T]) get(reqCtx, baseCtx context.Context, maxAge, timeout time.Duration, collect func(context.Context) T) (T, bool) {
 	c.mu.Lock()
-	if c.val != nil && !c.at.IsZero() && time.Since(c.at) < maxAge {
-		v := *c.val
-		c.mu.Unlock()
-		return v, true
-	}
-	done := c.startLocked(baseCtx, timeout, collect)
-	if c.val != nil {
-		v := *c.val
-		c.mu.Unlock()
-		return v, true
-	}
-	c.mu.Unlock()
-
-	select {
-	case <-done:
-	case <-reqCtx.Done():
-		var zero T
-		return zero, false
-	}
-	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.val == nil {
-		var zero T
-		return zero, false
+	if c.val != nil && !c.at.IsZero() && time.Since(c.at) < maxAge {
+		return *c.val, true
 	}
-	return *c.val, true
+	for {
+		done := c.startLocked(baseCtx, timeout, collect)
+		if c.val != nil && !c.dirty {
+			return *c.val, true // stale-while-revalidate
+		}
+		c.mu.Unlock()
+		var gaveUp bool
+		select {
+		case <-done:
+		case <-reqCtx.Done():
+			gaveUp = true
+		}
+		c.mu.Lock()
+		if c.val != nil && (!c.dirty || gaveUp) {
+			return *c.val, true
+		}
+		if gaveUp {
+			var zero T
+			return zero, false
+		}
+		// The finished collection predates invalidate, or was cut short by
+		// its own timeout with nothing cached: start (or join) the next one.
+		if c.val == nil && !c.dirty {
+			var zero T
+			return zero, false
+		}
+	}
 }
 
 // refresh starts a background collection unless one is already running.
@@ -67,13 +76,13 @@ func (c *swrCache[T]) refresh(baseCtx context.Context, timeout time.Duration, co
 	c.mu.Unlock()
 }
 
-// invalidate marks the value stale after a mutating action. The old value
-// is still served until the next collection replaces it, and a collection
-// already running when invalidate is called cannot mark its (pre-action)
-// result fresh.
+// invalidate follows a mutating action: callers wait for a collection that
+// started after it (see get), and a collection already running cannot mark
+// its pre-action result fresh.
 func (c *swrCache[T]) invalidate() {
 	c.mu.Lock()
 	c.gen++
+	c.dirty = true
 	c.at = time.Time{}
 	c.mu.Unlock()
 }
@@ -96,6 +105,7 @@ func (c *swrCache[T]) startLocked(baseCtx context.Context, timeout time.Duration
 			c.val = &v
 			if c.gen == gen {
 				c.at = time.Now()
+				c.dirty = false
 			} else {
 				c.at = time.Time{}
 			}
