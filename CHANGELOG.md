@@ -7,6 +7,23 @@ Nodes install noglass with `go install github.com/vaclavik-xyz/noglass/cmd/nogla
 which resolves to the newest tag. Changes merged to `main` reach them only
 with the next tag.
 
+## [Unreleased]
+
+### Fixed
+- `fleet` showed "agent timeout" for nodes whose agent was up, and when it did
+  get through it showed a half-empty snapshot (DEVICE `M4 16` instead of
+  `MBP 14" M4 16/512`, BATTERY `desktop (AC)`). A status collection takes
+  several seconds (`diskutil info disk0` alone ~5 s), longer than the fleet
+  probe timeout of 2.5 s, and it ran on the request context: a client giving
+  up cancelled it half way and the partial result was cached for the next
+  poll. The agent now collects status and doctor on its own context, drops
+  cut-short collections, serves the last complete value while refreshing in
+  the background, shares one collection between concurrent requests and warms
+  both at start. Before the first collection finishes, `/api/v1/status` and
+  `/api/v1/doctor` answer 503.
+- `battery_trend.age_days` and `stale` are always present in JSON; a fresh
+  log (`0`, `false`) used to drop them.
+
 ## [v0.3.2] — 2026-12-12
 
 ### Added

@@ -78,11 +78,11 @@ type Server struct {
 	watchdog      *ups.Watchdog
 	displayClient *display.Client
 
-	cacheMu     sync.Mutex
-	cachedSnap  *NodeSnapshot
-	cachedAt    time.Time
-	cachedDoc   *doctor.Report
-	cachedDocAt time.Time
+	// baseCtx is the context collections run on (Run's ctx; Background
+	// until Run). Never a request context, see swrCache.
+	baseCtx  context.Context
+	snapshot swrCache[NodeSnapshot]
+	doc      swrCache[doctor.Report]
 
 	selfIPsMu sync.Mutex
 	selfIPs   map[string]bool
@@ -139,6 +139,7 @@ func NewServer(opts Options, r execx.Runner, logger *slog.Logger) (*Server, erro
 		logger:        logger,
 		watchdog:      wd,
 		displayClient: display.NewClient(opts.GUISocketPath),
+		baseCtx:       context.Background(),
 		clients:       map[chan []byte]struct{}{},
 	}
 
@@ -166,6 +167,11 @@ func (s *Server) Handler() http.Handler {
 
 // Run starts the Smart UPS watchdog and HTTP server until ctx is cancelled.
 func (s *Server) Run(ctx context.Context) error {
+	s.baseCtx = ctx
+	// Warm both caches so the first fleet poll after a (re)start does not
+	// wait for a full collection.
+	s.snapshot.refresh(ctx, collectTimeout, s.collectSnapshot)
+	s.doc.refresh(ctx, collectTimeout, s.collectDoctor)
 	go s.watchdog.Run(ctx, s.opts.PollInterval)
 	go s.statusBroadcastLoop(ctx)
 	if !s.runner.DryRun() {
@@ -203,15 +209,18 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 }
 
-func (s *Server) collectSnapshotCached(ctx context.Context, maxAge time.Duration) NodeSnapshot {
-	s.cacheMu.Lock()
-	if s.cachedSnap != nil && time.Since(s.cachedAt) < maxAge {
-		cp := *s.cachedSnap
-		s.cacheMu.Unlock()
-		return cp
-	}
-	s.cacheMu.Unlock()
+// collectTimeout bounds one snapshot or doctor collection. It only guards
+// against a hung command; normal collections take a few seconds.
+const collectTimeout = time.Minute
 
+// collectSnapshotCached returns the status snapshot, at most maxAge old when
+// one is ready, else the last complete one while a refresh runs. ok is false
+// only before the first collection has finished.
+func (s *Server) collectSnapshotCached(ctx context.Context, maxAge time.Duration) (NodeSnapshot, bool) {
+	return s.snapshot.get(ctx, s.baseCtx, maxAge, collectTimeout, s.collectSnapshot)
+}
+
+func (s *Server) collectSnapshot(ctx context.Context) NodeSnapshot {
 	pwr, _ := power.Inspect(ctx, s.runner)
 	dispSt, _ := s.displayClient.Status(ctx)
 	snap := NodeSnapshot{
@@ -232,29 +241,15 @@ func (s *Server) collectSnapshotCached(ctx context.Context, maxAge time.Duration
 			snap.BatteryTrend = &tr
 		}
 	}
-
-	s.cacheMu.Lock()
-	s.cachedSnap = &snap
-	s.cachedAt = time.Now()
-	s.cacheMu.Unlock()
 	return snap
 }
 
-func (s *Server) collectDoctorCached(ctx context.Context, maxAge time.Duration) doctor.Report {
-	s.cacheMu.Lock()
-	if s.cachedDoc != nil && time.Since(s.cachedDocAt) < maxAge {
-		cp := *s.cachedDoc
-		s.cacheMu.Unlock()
-		return cp
-	}
-	s.cacheMu.Unlock()
+func (s *Server) collectDoctorCached(ctx context.Context, maxAge time.Duration) (doctor.Report, bool) {
+	return s.doc.get(ctx, s.baseCtx, maxAge, collectTimeout, s.collectDoctor)
+}
 
-	rep := doctor.Run(ctx, s.runner, doctor.Options{ChargeLimitTarget: s.opts.ChargeLimitTarget})
-	s.cacheMu.Lock()
-	s.cachedDoc = &rep
-	s.cachedDocAt = time.Now()
-	s.cacheMu.Unlock()
-	return rep
+func (s *Server) collectDoctor(ctx context.Context) doctor.Report {
+	return doctor.Run(ctx, s.runner, doctor.Options{ChargeLimitTarget: s.opts.ChargeLimitTarget})
 }
 
 func (s *Server) isAllowedLocalAddr(ctx context.Context, localAddr net.Addr) bool {
@@ -362,12 +357,20 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
-	snap := s.collectSnapshotCached(r.Context(), 5*time.Second)
+	snap, ok := s.collectSnapshotCached(r.Context(), 5*time.Second)
+	if !ok {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "status not collected yet"})
+		return
+	}
 	writeJSON(w, http.StatusOK, snap)
 }
 
 func (s *Server) handleDoctor(w http.ResponseWriter, r *http.Request) {
-	rep := s.collectDoctorCached(r.Context(), 10*time.Second)
+	rep, ok := s.collectDoctorCached(r.Context(), 10*time.Second)
+	if !ok {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "doctor not collected yet"})
+		return
+	}
 	writeJSON(w, http.StatusOK, rep)
 }
 
@@ -392,9 +395,11 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		s.sseMu.Unlock()
 	}()
 
-	if b, err := formatSSE("status", s.collectSnapshotCached(r.Context(), 5*time.Second)); err == nil {
-		_, _ = w.Write(b)
-		flusher.Flush()
+	if snap, ok := s.collectSnapshotCached(r.Context(), 5*time.Second); ok {
+		if b, err := formatSSE("status", snap); err == nil {
+			_, _ = w.Write(b)
+			flusher.Flush()
+		}
 	}
 
 	for {
@@ -422,7 +427,9 @@ func (s *Server) statusBroadcastLoop(ctx context.Context) {
 			hasClients := len(s.clients) > 0
 			s.sseMu.Unlock()
 			if hasClients {
-				s.broadcastSSE("status", s.collectSnapshotCached(ctx, 2*time.Second))
+				if snap, ok := s.collectSnapshotCached(ctx, 2*time.Second); ok {
+					s.broadcastSSE("status", snap)
+				}
 			}
 		}
 	}
@@ -614,11 +621,13 @@ func (s *Server) handleTart(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "action": body.Action, "name": body.Name})
 }
 
+// invalidateCache follows a mutating action: mark both values stale and
+// start collecting the post-action state right away.
 func (s *Server) invalidateCache() {
-	s.cacheMu.Lock()
-	s.cachedSnap = nil
-	s.cachedDoc = nil
-	s.cacheMu.Unlock()
+	s.snapshot.invalidate()
+	s.doc.invalidate()
+	s.snapshot.refresh(s.baseCtx, collectTimeout, s.collectSnapshot)
+	s.doc.refresh(s.baseCtx, collectTimeout, s.collectDoctor)
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
