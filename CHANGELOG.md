@@ -7,7 +7,7 @@ Nodes install noglass with `go install github.com/vaclavik-xyz/noglass/cmd/nogla
 which resolves to the newest tag. Changes merged to `main` reach them only
 with the next tag.
 
-## [Unreleased]
+## [v0.3.3] — 2026-12-12
 
 ### Fixed
 - `fleet` showed "agent timeout" for nodes whose agent was up, and when it did
