@@ -1,6 +1,6 @@
 BINARY := noglass
 BUILD_DIR := bin
-VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo "v0.3.0-dev")
+VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
 LDFLAGS := -s -w -X github.com/vaclavik-xyz/noglass/internal/cli.Version=$(VERSION)
 
 .PHONY: build build-all test vet clean install

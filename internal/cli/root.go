@@ -7,9 +7,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// Version is overridden at build time via -ldflags.
-var Version = "v0.1.0-dev"
-
 // NewRootCmd creates the root `noglass` CLI command.
 func NewRootCmd() *cobra.Command {
 	root := &cobra.Command{
