@@ -76,7 +76,7 @@ func newApplyCmd() *cobra.Command {
 			)
 
 			// Order matters for headless survivability:
-			// 1. Hostname -> 2. SSH -> 3. Tailscale -> 4. Power -> 5. Battery (best-effort) -> 6. Debloat (best-effort)
+			// 1. Hostname -> 2. SSH -> 3. Tailscale -> 4. Power -> 5. Battery (fails the run at the end) -> 6. Debloat (best-effort)
 			if ch, err := system.ApplyHostname(ctx, r, prof.Hostname); err != nil {
 				return err
 			} else {
@@ -101,8 +101,12 @@ func newApplyCmd() *cobra.Command {
 				allChanges = append(allChanges, ch...)
 			}
 
+			// A requested charge limit that could not be enforced fails the
+			// run (after the remaining steps), so the profile never looks
+			// converged while the battery charges to 100%.
+			var batteryErr error
 			if msg, err := battery.ApplyLimit(ctx, r, prof.Battery.ChargeLimit); err != nil {
-				warnings = append(warnings, "battery: "+err.Error())
+				batteryErr = err
 			} else if msg != "" {
 				allChanges = append(allChanges, msg)
 			}
@@ -135,6 +139,11 @@ func newApplyCmd() *cobra.Command {
 				}
 			}
 
+			if batteryErr != nil {
+				fmt.Println("\nNOT APPLIED:")
+				fmt.Printf("  ✗ battery.charge_limit=%d%%: %v\n", prof.Battery.ChargeLimit, batteryErr)
+				return fmt.Errorf("battery.charge_limit=%d%% was not applied: %w", prof.Battery.ChargeLimit, batteryErr)
+			}
 			return nil
 		},
 	}

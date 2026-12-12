@@ -1,6 +1,7 @@
 package doctor
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/vaclavik-xyz/noglass/internal/battery"
@@ -116,6 +117,57 @@ func TestAutorestartUnsupportedOnMacBookPasses(t *testing.T) {
 	for _, c := range rep.Checks {
 		if c.ID == "power.autorestart" && c.Status != Fail {
 			t.Fatalf("desktop without autorestart should fail, got %+v", c)
+		}
+	}
+}
+
+func TestChargeLimitCheckStates(t *testing.T) {
+	neptun := battery.Info{ // macOS built-in Charge Limit holding at 80%, no batt
+		Present: true, ExternalConnected: true, Percent: 80,
+		DailyMinSoc: 78, DailyMaxSoc: 78,
+		OSChargeLimitPct: 80, OSChargeLimitReason: battery.ReasonManualChargeLimit,
+	}
+	optimized := neptun
+	optimized.OSChargeLimitPct, optimized.OSChargeLimitReason = 0, ""
+	optPolicy := neptun
+	optPolicy.OSChargeLimitReason = "optimizedBatteryCharging"
+	full := battery.Info{Present: true, ExternalConnected: true, Percent: 100, DailyMaxSoc: 99}
+
+	cases := []struct {
+		name    string
+		b       battery.Info
+		target  int
+		want    Severity
+		summary string // substring the summary must contain
+		fix     string // substring the fix must contain ("" = no fix)
+	}{
+		{"batt at target", battery.Info{Present: true, ChargeLimitPct: 70, LimiterBackend: "batt"}, 70, Pass, "70% via batt (matches profile)", ""},
+		{"batt off target", battery.Info{Present: true, ChargeLimitPct: 80, LimiterBackend: "batt"}, 70, Warn, "profile target is 70%", "noglass battery limit 70"},
+		{"batt no target", battery.Info{Present: true, ChargeLimitPct: 65, LimiterBackend: "batt"}, 0, Pass, "65% via batt", ""},
+		{"batt high no target", battery.Info{Present: true, ChargeLimitPct: 90, LimiterBackend: "batt"}, 0, Warn, "high (90%", "limit 70"},
+		{"macOS limit vs profile", neptun, 70, Warn, "80% by the macOS built-in Charge Limit, not noglass; profile target is 70%", "brew install batt"},
+		{"macOS limit matches", neptun, 80, Pass, "80% by the macOS built-in Charge Limit", ""},
+		{"macOS limit no target", neptun, 0, Pass, "macOS built-in Charge Limit", ""},
+		{"macOS temporary policy", optPolicy, 70, Warn, "temporary macOS charging policy (optimizedBatteryCharging)", "limit 70"},
+		{"observed hold", optimized, 70, Warn, "holding at 80% on AC, daily SoC 78-78%", "limit 70"},
+		{"no limit", full, 70, Fail, "No charge limit active (battery at 100%", "limit 70"},
+		{"no limit no target", full, 0, Fail, "No charge limit active", "limit 70"},
+	}
+	for _, c := range cases {
+		got := evaluateChargeLimit(c.b, c.target)
+		if got.Status != c.want || !strings.Contains(got.Summary, c.summary) {
+			t.Errorf("%s: got %s %q, want %s containing %q", c.name, got.Status, got.Summary, c.want, c.summary)
+		}
+		if (c.fix == "") != (got.Fix == "") || !strings.Contains(got.Fix, c.fix) {
+			t.Errorf("%s: fix %q, want containing %q", c.name, got.Fix, c.fix)
+		}
+	}
+
+	// The target flows through Evaluate.
+	rep := Evaluate(Snapshot{Battery: neptun, ChargeLimitTarget: 70})
+	for _, ch := range rep.Checks {
+		if ch.ID == "battery.charge_limit" && ch.Status != Warn {
+			t.Fatalf("expected WARN via Evaluate, got %+v", ch)
 		}
 	}
 }

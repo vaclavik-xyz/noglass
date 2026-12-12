@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 
+	"github.com/vaclavik-xyz/noglass/internal/config"
 	"github.com/vaclavik-xyz/noglass/internal/doctor"
 	"github.com/vaclavik-xyz/noglass/internal/execx"
 	"github.com/spf13/cobra"
@@ -12,16 +14,21 @@ import (
 
 func newDoctorCmd() *cobra.Command {
 	var (
-		asJSON bool
-		strict bool
+		asJSON      bool
+		strict      bool
+		profilePath string
 	)
 
 	cmd := &cobra.Command{
 		Use:   "doctor",
 		Short: "Run a headless survivability audit (power, battery, Tailscale, FileVault, SSH, SMART)",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			opts, err := doctorOptions(profilePath)
+			if err != nil {
+				return err
+			}
 			r := execx.NewOSRunner(true)
-			rep := doctor.Run(cmd.Context(), r)
+			rep := doctor.Run(cmd.Context(), r, opts)
 
 			if asJSON {
 				enc := json.NewEncoder(os.Stdout)
@@ -42,7 +49,38 @@ func newDoctorCmd() *cobra.Command {
 
 	cmd.Flags().BoolVar(&asJSON, "json", false, "output machine-readable JSON")
 	cmd.Flags().BoolVar(&strict, "strict", false, "exit non-zero on WARN as well as FAIL")
+	cmd.Flags().StringVarP(&profilePath, "file", "f", "", "profile whose battery.charge_limit the live cap must match (default: "+defaultProfileRel+" if present)")
 	return cmd
+}
+
+// defaultProfileRel is where dotfiles render the machine's noglass profile.
+const defaultProfileRel = "~/.config/noglass/profile.yaml"
+
+// doctorOptions loads profile expectations. An explicit --file must load; the
+// default per-user profile is optional, and a broken one only costs the
+// target comparison (reported on stderr) rather than the whole audit.
+func doctorOptions(profilePath string) (doctor.Options, error) {
+	if profilePath != "" {
+		prof, err := config.Load(profilePath)
+		if err != nil {
+			return doctor.Options{}, err
+		}
+		return doctor.Options{ChargeLimitTarget: prof.Battery.ChargeLimit}, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return doctor.Options{}, nil
+	}
+	path := filepath.Join(home, ".config", "noglass", "profile.yaml")
+	if _, err := os.Stat(path); err != nil {
+		return doctor.Options{}, nil
+	}
+	prof, err := config.Load(path)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "warning: ignoring %s for charge-limit target: %v\n", path, err)
+		return doctor.Options{}, nil
+	}
+	return doctor.Options{ChargeLimitTarget: prof.Battery.ChargeLimit}, nil
 }
 
 func printDoctorReport(rep doctor.Report) {

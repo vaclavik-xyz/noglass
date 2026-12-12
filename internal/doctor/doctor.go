@@ -47,10 +47,18 @@ type Snapshot struct {
 	Battery   battery.Info
 	Tailscale tailscale.Status
 	System    system.State
+	// ChargeLimitTarget is the profile's battery.charge_limit (0 = no profile
+	// target known; doctor then only judges the cap against the safe range).
+	ChargeLimitTarget int
+}
+
+// Options carries profile expectations the live host is compared against.
+type Options struct {
+	ChargeLimitTarget int
 }
 
 // Run collects live host telemetry and evaluates headless survivability.
-func Run(ctx context.Context, r execx.Runner) Report {
+func Run(ctx context.Context, r execx.Runner, opts Options) Report {
 	pwr, _ := power.Inspect(ctx, r)
 	snap := Snapshot{
 		Host:      sysinfo.Collect(ctx, r),
@@ -58,6 +66,8 @@ func Run(ctx context.Context, r execx.Runner) Report {
 		Battery:   battery.Inspect(ctx, r),
 		Tailscale: tailscale.Inspect(ctx, r),
 		System:    system.Inspect(ctx, r),
+
+		ChargeLimitTarget: opts.ChargeLimitTarget,
 	}
 	return Evaluate(snap)
 }
@@ -156,31 +166,7 @@ func Evaluate(s Snapshot) Report {
 
 	// 4. Battery: SMC charge limit & cell health (MacBooks only)
 	if s.Battery.Present {
-		switch {
-		case s.Battery.ChargeLimitPct >= 20 && s.Battery.ChargeLimitPct <= 85:
-			add(Check{
-				ID:       "battery.charge_limit",
-				Category: "Battery",
-				Status:   Pass,
-				Summary:  fmt.Sprintf("SMC charge limit active at %d%% via %s (prevents 24/7 swelling)", s.Battery.ChargeLimitPct, s.Battery.LimiterBackend),
-			})
-		case s.Battery.ChargeLimitPct > 85:
-			add(Check{
-				ID:       "battery.charge_limit",
-				Category: "Battery",
-				Status:   Warn,
-				Summary:  fmt.Sprintf("Charge limit is high (%d%%); 60-80%% is recommended for 24/7 plugged-in MacBooks", s.Battery.ChargeLimitPct),
-				Fix:      "sudo noglass battery limit 70",
-			})
-		default:
-			add(Check{
-				ID:       "battery.charge_limit",
-				Category: "Battery",
-				Status:   Fail,
-				Summary:  "No SMC battery charge limit detected; 24/7 charging at 100% risks battery swelling",
-				Fix:      "brew install batt && sudo brew services start batt && sudo noglass battery limit 70",
-			})
-		}
+		add(evaluateChargeLimit(s.Battery, s.ChargeLimitTarget))
 
 		if s.Battery.HealthPercent > 0 && s.Battery.HealthPercent < 70 {
 			add(Check{
@@ -328,4 +314,83 @@ func Evaluate(s Snapshot) Report {
 	}
 
 	return rep
+}
+
+// maxSafeChargeLimit is the highest cap doctor accepts without a profile
+// target; above it the cells spend most of their life near full charge.
+const maxSafeChargeLimit = 85
+
+// evaluateChargeLimit judges the battery.charge_limit check from what the
+// host actually does, not from whether batt happens to be installed:
+//   - PASS: noglass (batt) enforces the profile target, or with no target a
+//     cap within the safe range.
+//   - WARN: a cap exists but noglass does not own it or it differs from the
+//     target (macOS built-in Charge Limit, Optimized Battery Charging, or a
+//     battery observed holding below full on AC); the summary names the number.
+//   - FAIL: nothing keeps the battery away from 100%.
+func evaluateChargeLimit(b battery.Info, target int) Check {
+	c := Check{ID: "battery.charge_limit", Category: "Battery"}
+	lim := b.EffectiveLimit()
+
+	setFix := "sudo noglass battery limit 70"
+	installFix := "brew install batt && sudo brew services start batt && " + setFix
+	if target > 0 {
+		setFix = fmt.Sprintf("sudo noglass battery limit %d", target)
+		installFix = "brew install batt && sudo brew services start batt && " + setFix
+	}
+	targetNote := ""
+	if target > 0 {
+		targetNote = fmt.Sprintf("; profile target is %d%%", target)
+	}
+
+	switch lim.Source {
+	case battery.SourceNoglass:
+		switch {
+		case target > 0 && lim.Pct == target:
+			c.Status = Pass
+			c.Summary = fmt.Sprintf("Charge limit enforced at %d%% via %s (matches profile)", lim.Pct, b.LimiterBackend)
+		case target > 0:
+			c.Status = Warn
+			c.Summary = fmt.Sprintf("Charge limit enforced at %d%% via %s, but profile target is %d%%", lim.Pct, b.LimiterBackend, target)
+			c.Fix = setFix
+		case lim.Pct <= maxSafeChargeLimit:
+			c.Status = Pass
+			c.Summary = fmt.Sprintf("Charge limit enforced at %d%% via %s (prevents 24/7 swelling)", lim.Pct, b.LimiterBackend)
+		default:
+			c.Status = Warn
+			c.Summary = fmt.Sprintf("Charge limit is high (%d%% via %s); 60-70%% is recommended for 24/7 plugged-in MacBooks", lim.Pct, b.LimiterBackend)
+			c.Fix = setFix
+		}
+	case battery.SourceMacOSChargeLimit:
+		if (target > 0 && lim.Pct == target) || (target == 0 && lim.Pct <= maxSafeChargeLimit) {
+			c.Status = Pass
+			c.Summary = fmt.Sprintf("Charge limit enforced at %d%% by the macOS built-in Charge Limit (not noglass)", lim.Pct)
+		} else {
+			c.Status = Warn
+			c.Summary = fmt.Sprintf("Charge limit enforced at %d%% by the macOS built-in Charge Limit, not noglass%s", lim.Pct, targetNote)
+			c.Fix = installFix
+		}
+	case battery.SourceMacOSPolicy:
+		c.Status = Warn
+		c.Summary = fmt.Sprintf("Battery held at %d%% by a temporary macOS charging policy (%s), not a configured limit; it will still charge to 100%%%s", lim.Pct, lim.Reason, targetNote)
+		c.Fix = installFix
+	case battery.SourceObserved:
+		c.Status = Warn
+		c.Summary = fmt.Sprintf("No configured charge limit found, but the battery is holding at %d%% on AC%s (likely macOS Optimized Battery Charging, which still tops up to 100%%)%s",
+			lim.Pct, dailySocNote(b), targetNote)
+		c.Fix = installFix
+	default:
+		c.Status = Fail
+		c.Summary = fmt.Sprintf("No charge limit active (battery at %d%%, charging=%v); 24/7 AC keeps the cells near 100%% and risks swelling%s",
+			b.Percent, b.IsCharging, targetNote)
+		c.Fix = installFix
+	}
+	return c
+}
+
+func dailySocNote(b battery.Info) string {
+	if b.DailyMaxSoc == 0 {
+		return ""
+	}
+	return fmt.Sprintf(", daily SoC %d-%d%%", b.DailyMinSoc, b.DailyMaxSoc)
 }
