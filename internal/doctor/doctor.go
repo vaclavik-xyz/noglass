@@ -212,6 +212,14 @@ func Evaluate(s Snapshot) Report {
 			Status:   Pass,
 			Summary:  fmt.Sprintf("tailscaled system LaunchDaemon online (%s, KeepAlive=true)", s.Tailscale.DNSName),
 		})
+	case s.Tailscale.SystemDaemon && s.Tailscale.DaemonPlistUnreadable:
+		add(Check{
+			ID:       "network.tailscale",
+			Category: "Network",
+			Status:   Warn,
+			Summary:  fmt.Sprintf("tailscaled LaunchDaemon installed (online=%v), but %s is not readable without root, so KeepAlive cannot be verified", s.Tailscale.Online, s.Tailscale.DaemonPlistPath),
+			Fix:      "sudo noglass apply -f ~/.config/noglass/profile.yaml (sets the plist to mode 0644)",
+		})
 	case s.Tailscale.SystemDaemon && !s.Tailscale.DaemonKeepAlive:
 		add(Check{
 			ID:       "network.tailscale",
