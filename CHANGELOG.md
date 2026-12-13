@@ -7,6 +7,25 @@ Nodes install noglass with `go install github.com/vaclavik-xyz/noglass/cmd/nogla
 which resolves to the newest tag. Changes merged to `main` reach them only
 with the next tag.
 
+## [v0.3.4] — 2026-12-13
+
+### Added
+- `doctor` check `remote.screen_sharing`: when Screen Sharing is enabled it
+  reads the system TCC.db and fails if the screensharing agent lacks Screen
+  Recording or Accessibility (PostEvent). Enabling the daemon via `launchctl`
+  or ARD `kickstart` does not grant them on macOS 12.1+, so viewers log in and
+  are then told Screen Sharing is disabled. Only the System Settings toggle at
+  a console fixes it (SIP blocks TCC.db writes); the check says so. It warns
+  when TCC.db is unreadable (no Full Disk Access).
+
+### Fixed
+- Tailscale running as a root `brew services` daemon
+  (`/Library/LaunchDaemons/sh.brew.tailscale.plist`, current Homebrew label)
+  was not recognised: `doctor` warned "system daemon not configured" and
+  `apply` would run `install-system-daemon`, starting a second tailscaled.
+- The TCC.db read is bounded to 5 s; without Full Disk Access `sqlite3` can
+  block instead of failing.
+
 ## [v0.3.3] — 2026-12-12
 
 ### Fixed
@@ -101,6 +120,8 @@ changes on top:
 - Fleet drift check for agent nodes; a missing noglass is told apart from a
   failing one (#1).
 
+[v0.3.4]: https://github.com/vaclavik-xyz/noglass/releases/tag/v0.3.4
+[v0.3.3]: https://github.com/vaclavik-xyz/noglass/releases/tag/v0.3.3
 [v0.3.2]: https://github.com/vaclavik-xyz/noglass/releases/tag/v0.3.2
 [v0.3.1]: https://github.com/vaclavik-xyz/noglass/releases/tag/v0.3.1
 [v0.3.0]: https://github.com/vaclavik-xyz/noglass/releases/tag/v0.3.0
