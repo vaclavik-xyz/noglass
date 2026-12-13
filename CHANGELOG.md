@@ -7,6 +7,16 @@ Nodes install noglass with `go install github.com/vaclavik-xyz/noglass/cmd/nogla
 which resolves to the newest tag. Changes merged to `main` reach them only
 with the next tag.
 
+## [v0.3.5] — 2026-12-13
+
+### Fixed
+- `tailscaled install-system-daemon` writes its LaunchDaemon plist with mode
+  0700. A non-root `doctor` (as run by `fleet check`) could not read it and
+  reported "Tailscale system daemon not configured"; a non-root dry-run
+  planned a second install. An existing but unreadable plist now counts as an
+  installed daemon, `doctor` warns that KeepAlive cannot be verified, and
+  `apply` sets the plist to mode 0644.
+
 ## [v0.3.4] — 2026-12-13
 
 ### Added
@@ -120,6 +130,7 @@ changes on top:
 - Fleet drift check for agent nodes; a missing noglass is told apart from a
   failing one (#1).
 
+[v0.3.5]: https://github.com/vaclavik-xyz/noglass/releases/tag/v0.3.5
 [v0.3.4]: https://github.com/vaclavik-xyz/noglass/releases/tag/v0.3.4
 [v0.3.3]: https://github.com/vaclavik-xyz/noglass/releases/tag/v0.3.3
 [v0.3.2]: https://github.com/vaclavik-xyz/noglass/releases/tag/v0.3.2
