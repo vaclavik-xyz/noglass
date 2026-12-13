@@ -25,17 +25,21 @@ const (
 
 // Status summarizes the local Tailscale installation and daemon readiness.
 type Status struct {
-	Installed        bool     `json:"installed"`
-	BinaryPath       string   `json:"binary_path,omitempty"`
-	GUIAppPresent    bool     `json:"gui_app_present"`
-	SystemDaemon     bool     `json:"system_daemon"`
-	DaemonPlistPath  string   `json:"daemon_plist_path,omitempty"`
-	DaemonKeepAlive  bool     `json:"daemon_keep_alive"`
-	BackendState     string   `json:"backend_state,omitempty"`
-	DNSName          string   `json:"dns_name,omitempty"`
-	TailscaleIPs     []string `json:"tailscale_ips,omitempty"`
-	Online           bool     `json:"online"`
-	TailscaleSSHEnab bool     `json:"tailscale_ssh_enabled"`
+	Installed       bool   `json:"installed"`
+	BinaryPath      string `json:"binary_path,omitempty"`
+	GUIAppPresent   bool   `json:"gui_app_present"`
+	SystemDaemon    bool   `json:"system_daemon"`
+	DaemonPlistPath string `json:"daemon_plist_path,omitempty"`
+	DaemonKeepAlive bool   `json:"daemon_keep_alive"`
+	// DaemonPlistUnreadable is set when the plist exists but this process
+	// cannot read it: `tailscaled install-system-daemon` writes it with mode
+	// 0700, so a non-root doctor cannot see KeepAlive. apply fixes the mode.
+	DaemonPlistUnreadable bool     `json:"daemon_plist_unreadable,omitempty"`
+	BackendState          string   `json:"backend_state,omitempty"`
+	DNSName               string   `json:"dns_name,omitempty"`
+	TailscaleIPs          []string `json:"tailscale_ips,omitempty"`
+	Online                bool     `json:"online"`
+	TailscaleSSHEnab      bool     `json:"tailscale_ssh_enabled"`
 }
 
 type tsStatusJSON struct {
@@ -65,6 +69,12 @@ func Inspect(ctx context.Context, r execx.Runner) Status {
 			st.SystemDaemon = true
 			st.DaemonPlistPath = plist
 			st.DaemonKeepAlive = HasKeepAlive(string(raw))
+			break
+		}
+		if _, err := r.Stat(plist); err == nil {
+			st.SystemDaemon = true
+			st.DaemonPlistPath = plist
+			st.DaemonPlistUnreadable = true
 			break
 		}
 	}
@@ -162,6 +172,18 @@ func Apply(ctx context.Context, r execx.Runner, cfg config.TailscaleConfig) ([]s
 			return changes, fmt.Errorf("tailscaled install-system-daemon: %w", err)
 		}
 		changes = append(changes, "installed tailscaled system LaunchDaemon")
+		st.DaemonPlistPath = SystemDaemonPlist
+	}
+
+	// install-system-daemon writes its plist with mode 0700, which hides it
+	// from a non-root doctor. LaunchDaemon plists are normally 0644.
+	if plistPath := st.DaemonPlistPath; plistPath != "" {
+		if fi, err := r.Stat(plistPath); (err == nil && fi.Mode().Perm() != 0o644) || (err != nil && r.DryRun()) {
+			if _, err := r.Mutate(ctx, "make tailscaled plist world-readable", "chmod", "644", plistPath); err != nil {
+				return changes, fmt.Errorf("chmod %s: %w", plistPath, err)
+			}
+			changes = append(changes, "set "+plistPath+" to mode 0644")
+		}
 	}
 
 	// Ensure KeepAlive is present on the LaunchDaemon plist (requires bootout+bootstrap to reload plist)

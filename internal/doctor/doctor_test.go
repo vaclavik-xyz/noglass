@@ -244,3 +244,17 @@ func TestScreenSharingTCCCheck(t *testing.T) {
 		}
 	}
 }
+
+func TestTailscaleUnreadablePlistWarns(t *testing.T) {
+	rep := Evaluate(Snapshot{Tailscale: tailscale.Status{SystemDaemon: true, DaemonPlistUnreadable: true, Online: true,
+		DaemonPlistPath: tailscale.SystemDaemonPlist}})
+	for _, c := range rep.Checks {
+		if c.ID == "network.tailscale" {
+			if c.Status != Warn || !strings.Contains(c.Summary, "not readable") {
+				t.Fatalf("want readable-plist warning, got %+v", c)
+			}
+			return
+		}
+	}
+	t.Fatal("no network.tailscale check")
+}
